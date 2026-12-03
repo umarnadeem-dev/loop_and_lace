@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "963230510836",
+    "project_id": "loop-and-lace",
+    "storage_bucket": "loop-and-lace.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:963230510836:android:8c375de1d2eb6b874a78a1",
+        "android_client_info": {
+          "package_name": "com.loopandlace.loop_and_lace"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDgdTprPmqs9LkZK0sQhIkdR4LtdgkYZn4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

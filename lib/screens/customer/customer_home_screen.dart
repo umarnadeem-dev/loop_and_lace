@@ -6,6 +6,8 @@ import '../../models/app_models.dart';
 import '../../widgets/crochet_image.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
+  final String userName;
+  final String? userEmail;
   final Function(ProductItem) onProductTap;
   final Function(String makerName)? onMakerTap;
   final VoidCallback onNotificationsTap;
@@ -15,6 +17,8 @@ class CustomerHomeScreen extends StatefulWidget {
 
   const CustomerHomeScreen({
     super.key,
+    this.userName = 'Crafter',
+    this.userEmail,
     required this.onProductTap,
     this.onMakerTap,
     required this.onNotificationsTap,
@@ -69,39 +73,52 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Good morning',
-                        style: AppTypography.sans(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.userEmail != null &&
+                                  widget.userEmail!.isNotEmpty &&
+                                  widget.userEmail != widget.userName
+                              ? 'Good morning • ${widget.userEmail}'
+                              : 'Good morning',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.sans(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Row(
-                        children: [
-                          Text(
-                            'Hello, Arbab',
-                            style: AppTypography.serif(
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.textPrimary,
+                        const SizedBox(height: 2),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'Hello, ${widget.userName}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.serif(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 4),
-                          const Text(
-                            '✿',
-                            style: TextStyle(
-                              fontSize: 18,
-                              color: AppColors.primary,
+                            const SizedBox(width: 4),
+                            const Text(
+                              '✿',
+                              style: TextStyle(
+                                fontSize: 18,
+                                color: AppColors.primary,
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(width: 12),
                   InkWell(
                     onTap: widget.onNotificationsTap,
                     borderRadius: BorderRadius.circular(20),

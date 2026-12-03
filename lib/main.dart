@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import 'theme/app_theme.dart';
@@ -5,11 +6,11 @@ import 'widgets/bottom_nav_bars.dart';
 import 'utils/screen_catalog.dart';
 import 'models/app_models.dart';
 import 'data/mock_data.dart';
+import 'services/auth_service.dart';
+import 'services/firebase_initializer.dart';
 
 // Screen imports
-import 'screens/auth/welcome_screen.dart';
-import 'screens/auth/login_screen.dart';
-import 'screens/auth/signup_screen.dart';
+import 'screens/auth/auth_gate.dart';
 import 'screens/customer/customer_home_screen.dart';
 import 'screens/customer/collection_explore_screen.dart';
 import 'screens/customer/pattern_library_screen.dart';
@@ -36,26 +37,79 @@ import 'screens/vendor/vendor_listings_screen.dart';
 import 'screens/admin/admin_panel_screen.dart';
 import 'screens/admin/vendor_management_screen.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await FirebaseInitializer.initialize();
   runApp(const LoopAndLaceApp());
 }
 
 class LoopAndLaceApp extends StatelessWidget {
-  const LoopAndLaceApp({super.key});
+  final AuthService? authService;
+
+  const LoopAndLaceApp({super.key, this.authService});
 
   @override
   Widget build(BuildContext context) {
+    final resolvedAuthService = authService ?? AuthService.instance;
     return MaterialApp(
       title: 'Loop & Lace - Crochet Patterns & Handmade Shop',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
-      home: const CustomerMainShell(),
+      home: AuthGate(
+        authService: resolvedAuthService,
+        authenticatedBuilder: (context, user, role, onSignedOut) {
+          if (role == AppRole.vendor) {
+            return VendorMainShell(
+              user: user,
+              authService: resolvedAuthService,
+              onSignedOut: onSignedOut,
+            );
+          }
+          return CustomerMainShell(
+            user: user,
+            authService: resolvedAuthService,
+            onSignedOut: onSignedOut,
+          );
+        },
+      ),
       routes: {
-        '/home': (context) => const CustomerMainShell(),
-        '/welcome': (context) => const WelcomeScreenWrapper(),
-        '/vendor': (context) => const VendorMainShell(),
-        '/admin': (context) => const AdminMainShell(),
+        '/home': (context) => CustomerMainShell(
+              user: resolvedAuthService.currentUser,
+              authService: resolvedAuthService,
+            ),
+        '/welcome': (context) => AuthFlowWrapper(authService: resolvedAuthService),
+        '/vendor': (context) => VendorMainShell(
+              user: resolvedAuthService.currentUser,
+              authService: resolvedAuthService,
+            ),
+        '/admin': (context) => AdminMainShell(
+              user: resolvedAuthService.currentUser,
+              authService: resolvedAuthService,
+            ),
       },
+    );
+  }
+}
+
+/// Signs out the current Firebase user and returns cleanly to the Login screen.
+Future<void> performAppSignOut({
+  required BuildContext context,
+  required AuthService authService,
+  VoidCallback? onSignedOut,
+}) async {
+  try {
+    await authService.signOut();
+    onSignedOut?.call();
+    if (context.mounted) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
+  } on AuthException catch (e) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(e.message),
+        backgroundColor: const Color(0xFFD32F2F),
+      ),
     );
   }
 }
@@ -64,10 +118,16 @@ class LoopAndLaceApp extends StatelessWidget {
 /// Contains the primary bottom navigation: Home, Patterns, Cart, Me
 class CustomerMainShell extends StatefulWidget {
   final int initialTabIndex;
+  final User? user;
+  final AuthService? authService;
+  final VoidCallback? onSignedOut;
 
   const CustomerMainShell({
     super.key,
     this.initialTabIndex = 0,
+    this.user,
+    this.authService,
+    this.onSignedOut,
   });
 
   @override
@@ -78,15 +138,39 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
   late int _currentTabIndex;
 
   // Customer profile state
-  String _customerName = 'Arbab Jabeen';
+  late String _customerName;
   String _customerBio = 'Crochet lover • Lahore';
   String _customerCity = 'Lahore';
   String _customerPhone = '+92 300 4567890';
+
+  AuthService get _authService => widget.authService ?? AuthService.instance;
 
   @override
   void initState() {
     super.initState();
     _currentTabIndex = widget.initialTabIndex;
+    _customerName = AuthService.displayNameOrEmail(widget.user);
+  }
+
+  @override
+  void didUpdateWidget(covariant CustomerMainShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.user?.uid != oldWidget.user?.uid ||
+        widget.user?.displayName != oldWidget.user?.displayName ||
+        widget.user?.email != oldWidget.user?.email) {
+      _customerName = AuthService.displayNameOrEmail(widget.user);
+    }
+  }
+
+  String get _homeGreetingName {
+    final trimmed = _customerName.trim();
+    if (trimmed.isEmpty) {
+      return AuthService.greetingLabel(widget.user);
+    }
+    if (trimmed.contains('@')) {
+      return trimmed;
+    }
+    return trimmed.split(RegExp(r'\s+')).first;
   }
 
   void _navigateToTab(int index) {
@@ -244,11 +328,12 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
           onBack: () => Navigator.pop(context),
           onSave: (name, bio, city, phone) {
             setState(() {
-              _customerName = name;
+              _customerName = name.isNotEmpty ? name : _customerName;
               _customerBio = bio;
               _customerCity = city;
               _customerPhone = phone;
             });
+            _authService.updateDisplayName(name).catchError((_) {});
           },
         ),
       ),
@@ -298,6 +383,8 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
     final List<Widget> pages = [
       // Tab 0: Home Screen
       CustomerHomeScreen(
+        userName: _homeGreetingName,
+        userEmail: widget.user?.email,
         onProductTap: (product) => _openProductDetail(product),
         onMakerTap: (maker) => _openVendorProfile(maker),
         onNotificationsTap: () {
@@ -384,6 +471,7 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
       // Tab 3: Profile (Me)
       CustomerProfileScreen(
         userName: _customerName,
+        userEmail: widget.user?.email,
         userBio: _customerBio,
         onMyOrdersTap: _openOrdersTracking,
         onCustomOrdersTap: _openCustomOrdersList,
@@ -406,7 +494,11 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
           Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (context) => const VendorMainShell(),
+              builder: (context) => VendorMainShell(
+                user: widget.user,
+                authService: _authService,
+                onSignedOut: widget.onSignedOut,
+              ),
             ),
           );
         },
@@ -414,18 +506,19 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
           Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (context) => const AdminMainShell(),
+              builder: (context) => AdminMainShell(
+                user: widget.user,
+                authService: _authService,
+                onSignedOut: widget.onSignedOut,
+              ),
             ),
           );
         },
-        onLogoutTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => const WelcomeScreenWrapper(),
-            ),
-          );
-        },
+        onLogoutTap: () => performAppSignOut(
+          context: context,
+          authService: _authService,
+          onSignedOut: widget.onSignedOut,
+        ),
       ),
     ];
 
@@ -469,7 +562,16 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
 /// Vendor Experience Shell
 /// Contains Vendor bottom navigation: Studio, Patterns, Me
 class VendorMainShell extends StatefulWidget {
-  const VendorMainShell({super.key});
+  final User? user;
+  final AuthService? authService;
+  final VoidCallback? onSignedOut;
+
+  const VendorMainShell({
+    super.key,
+    this.user,
+    this.authService,
+    this.onSignedOut,
+  });
 
   @override
   State<VendorMainShell> createState() => _VendorMainShellState();
@@ -477,6 +579,8 @@ class VendorMainShell extends StatefulWidget {
 
 class _VendorMainShellState extends State<VendorMainShell> {
   int _currentTabIndex = 0;
+
+  AuthService get _authService => widget.authService ?? AuthService.instance;
 
   void _openNewListing() {
     Navigator.push(
@@ -581,7 +685,10 @@ class _VendorMainShellState extends State<VendorMainShell> {
 
       // Tab 2: Vendor Profile
       CustomerProfileScreen(
-        userName: 'Sage Studio',
+        userName: widget.user != null
+            ? AuthService.displayNameOrEmail(widget.user)
+            : 'Sage Studio',
+        userEmail: widget.user?.email,
         userBio: 'Verified Artisan • Gulberg III, Lahore',
         onMyOrdersTap: _openVendorOrders,
         onCustomOrdersTap: () {
@@ -633,17 +740,26 @@ class _VendorMainShellState extends State<VendorMainShell> {
         },
         onBecomeVendorTap: () {
           // Switch back to customer app
-          Navigator.pop(context);
+          if (Navigator.canPop(context)) {
+            Navigator.pop(context);
+          } else {
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(
+                builder: (context) => CustomerMainShell(
+                  user: widget.user,
+                  authService: _authService,
+                  onSignedOut: widget.onSignedOut,
+                ),
+              ),
+            );
+          }
         },
-        onLogoutTap: () {
-          Navigator.pushAndRemoveUntil(
-            context,
-            MaterialPageRoute(
-              builder: (context) => const WelcomeScreenWrapper(),
-            ),
-            (route) => false,
-          );
-        },
+        onLogoutTap: () => performAppSignOut(
+          context: context,
+          authService: _authService,
+          onSignedOut: widget.onSignedOut,
+        ),
       ),
     ];
 
@@ -685,7 +801,16 @@ class _VendorMainShellState extends State<VendorMainShell> {
 /// Admin Experience Shell
 /// Contains Admin bottom navigation: Admin, App, Me
 class AdminMainShell extends StatefulWidget {
-  const AdminMainShell({super.key});
+  final User? user;
+  final AuthService? authService;
+  final VoidCallback? onSignedOut;
+
+  const AdminMainShell({
+    super.key,
+    this.user,
+    this.authService,
+    this.onSignedOut,
+  });
 
   @override
   State<AdminMainShell> createState() => _AdminMainShellState();
@@ -693,6 +818,8 @@ class AdminMainShell extends StatefulWidget {
 
 class _AdminMainShellState extends State<AdminMainShell> {
   int _currentTabIndex = 0;
+
+  AuthService get _authService => widget.authService ?? AuthService.instance;
 
   @override
   Widget build(BuildContext context) {
@@ -735,7 +862,10 @@ class _AdminMainShellState extends State<AdminMainShell> {
 
       // Tab 2: Admin Profile
       CustomerProfileScreen(
-        userName: 'Admin (Superuser)',
+        userName: widget.user != null
+            ? AuthService.displayNameOrEmail(widget.user)
+            : 'Admin (Superuser)',
+        userEmail: widget.user?.email,
         userBio: 'Loop & Lace System Administrator',
         onMyOrdersTap: () {
           Navigator.push(
@@ -770,17 +900,15 @@ class _AdminMainShellState extends State<AdminMainShell> {
           );
         },
         onBecomeVendorTap: () {
-          Navigator.pop(context);
+          if (Navigator.canPop(context)) {
+            Navigator.pop(context);
+          }
         },
-        onLogoutTap: () {
-          Navigator.pushAndRemoveUntil(
-            context,
-            MaterialPageRoute(
-              builder: (context) => const WelcomeScreenWrapper(),
-            ),
-            (route) => false,
-          );
-        },
+        onLogoutTap: () => performAppSignOut(
+          context: context,
+          authService: _authService,
+          onSignedOut: widget.onSignedOut,
+        ),
       ),
     ];
 
@@ -795,7 +923,9 @@ class _AdminMainShellState extends State<AdminMainShell> {
         onTap: (index) {
           if (index == 1) {
             // "App" tab returns back to Customer Shop
-            Navigator.pop(context);
+            if (Navigator.canPop(context)) {
+              Navigator.pop(context);
+            }
             return;
           }
           setState(() {
@@ -820,105 +950,6 @@ class _AdminMainShellState extends State<AdminMainShell> {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// Authentication Navigation Wrapper (Welcome, Login, Sign Up)
-class WelcomeScreenWrapper extends StatelessWidget {
-  const WelcomeScreenWrapper({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return WelcomeScreen(
-      onGetStarted: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => SignUpScreen(
-              onSignUpSuccess: (role) {
-                if (role == AppRole.vendor) {
-                  Navigator.pushAndRemoveUntil(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const VendorMainShell(),
-                    ),
-                    (route) => false,
-                  );
-                } else {
-                  Navigator.pushAndRemoveUntil(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const CustomerMainShell(),
-                    ),
-                    (route) => false,
-                  );
-                }
-              },
-              onSwitchToLogin: () {
-                Navigator.pushReplacement(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => LoginScreen(
-                      onLoginSuccess: () {
-                        Navigator.pushAndRemoveUntil(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => const CustomerMainShell(),
-                          ),
-                          (route) => false,
-                        );
-                      },
-                      onSwitchToSignUp: () => Navigator.pop(context),
-                      onBack: () => Navigator.pop(context),
-                    ),
-                  ),
-                );
-              },
-              onBack: () => Navigator.pop(context),
-            ),
-          ),
-        );
-      },
-      onAlreadyHaveAccount: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => LoginScreen(
-              onLoginSuccess: () {
-                Navigator.pushAndRemoveUntil(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const CustomerMainShell(),
-                  ),
-                  (route) => false,
-                );
-              },
-              onSwitchToSignUp: () {
-                Navigator.pushReplacement(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => SignUpScreen(
-                      onSignUpSuccess: (role) {
-                        Navigator.pushAndRemoveUntil(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => const CustomerMainShell(),
-                          ),
-                          (route) => false,
-                        );
-                      },
-                      onSwitchToLogin: () => Navigator.pop(context),
-                      onBack: () => Navigator.pop(context),
-                    ),
-                  ),
-                );
-              },
-              onBack: () => Navigator.pop(context),
-            ),
-          ),
-        );
-      },
     );
   }
 }

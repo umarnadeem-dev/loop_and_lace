@@ -5,6 +5,7 @@ import '../../theme/app_theme.dart';
 class CustomerProfileScreen extends StatelessWidget {
   final String userName;
   final String userBio;
+  final String? userEmail;
   final VoidCallback onMyOrdersTap;
   final VoidCallback onSavedPatternsTap;
   final VoidCallback onWishlistTap;
@@ -18,8 +19,9 @@ class CustomerProfileScreen extends StatelessWidget {
 
   const CustomerProfileScreen({
     super.key,
-    this.userName = 'Arbab Jabeen',
-    this.userBio = 'Crochet lover • Lahore',
+    this.userName = 'Crafter',
+    this.userBio = 'Crochet lover',
+    this.userEmail,
     required this.onMyOrdersTap,
     required this.onSavedPatternsTap,
     required this.onWishlistTap,
@@ -103,6 +105,17 @@ class CustomerProfileScreen extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 2),
+                    if (userEmail != null && userEmail!.isNotEmpty) ...[
+                      Text(
+                        userEmail!,
+                        style: AppTypography.sans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                    ],
                     Text(
                       userBio,
                       style: AppTypography.sans(
