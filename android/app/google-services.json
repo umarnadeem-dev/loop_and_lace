@@ -12,7 +12,20 @@
           "package_name": "com.loopandlace.loop_and_lace"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "963230510836-i5mihmokv2ljb7p57ejn2mrttastim0m.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.loopandlace.loop_and_lace",
+            "certificate_hash": "bd44a770d2437fa2dc7d5e617b2ea8c08d38b3b9"
+          }
+        },
+        {
+          "client_id": "963230510836-hfc80c3p7gmmun9lvm73q4s2it8bbgmk.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyDgdTprPmqs9LkZK0sQhIkdR4LtdgkYZn4"
@@ -20,7 +33,19 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "963230510836-hfc80c3p7gmmun9lvm73q4s2it8bbgmk.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "963230510836-41ba2i6kfr2uru63l0a8er65ies5k142.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.loopandlace.loopAndLace"
+              }
+            }
+          ]
         }
       }
     }

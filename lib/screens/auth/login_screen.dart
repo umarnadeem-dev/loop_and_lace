@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../services/auth_service.dart';
+import '../../services/user_profile_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/auth_validators.dart';
 import '../../widgets/auth_message_banner.dart';
+import '../../widgets/google_sign_in_button.dart';
 import 'forgot_password_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -11,6 +13,7 @@ class LoginScreen extends StatefulWidget {
   final VoidCallback onSwitchToSignUp;
   final VoidCallback? onBack;
   final AuthService? authService;
+  final UserProfileService? userProfileService;
 
   const LoginScreen({
     super.key,
@@ -18,6 +21,7 @@ class LoginScreen extends StatefulWidget {
     required this.onSwitchToSignUp,
     this.onBack,
     this.authService,
+    this.userProfileService,
   });
 
   @override
@@ -29,10 +33,14 @@ class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   bool _obscurePassword = true;
-  bool _isLoading = false;
+  bool _isEmailLoading = false;
+  bool _isGoogleLoading = false;
   String? _errorMessage;
 
+  bool get _isBusy => _isEmailLoading || _isGoogleLoading;
   AuthService get _authService => widget.authService ?? AuthService.instance;
+  UserProfileService get _userProfileService =>
+      widget.userProfileService ?? UserProfileService.instance;
 
   @override
   void dispose() {
@@ -49,20 +57,53 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    setState(() => _isLoading = true);
+    setState(() => _isEmailLoading = true);
     try {
-      await _authService.signIn(
+      final credential = await _authService.signIn(
         email: _emailController.text.trim(),
         password: _passwordController.text,
       );
+      if (credential.user != null) {
+        await _userProfileService.ensureUserDocument(credential.user!);
+      }
       if (!mounted) return;
       widget.onLoginSuccess();
     } on AuthException catch (e) {
       if (!mounted) return;
       setState(() => _errorMessage = e.message);
+    } on UserProfileException catch (e) {
+      if (!mounted) return;
+      setState(() => _errorMessage = e.message);
     } finally {
       if (mounted) {
-        setState(() => _isLoading = false);
+        setState(() => _isEmailLoading = false);
+      }
+    }
+  }
+
+  Future<void> _submitGoogleSignIn() async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _errorMessage = null;
+      _isGoogleLoading = true;
+    });
+    try {
+      final credential = await _authService.signInWithGoogle();
+      if (credential == null) return;
+      if (credential.user != null) {
+        await _userProfileService.ensureUserDocument(credential.user!);
+      }
+      if (!mounted) return;
+      widget.onLoginSuccess();
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      setState(() => _errorMessage = e.message);
+    } on UserProfileException catch (e) {
+      if (!mounted) return;
+      setState(() => _errorMessage = e.message);
+    } finally {
+      if (mounted) {
+        setState(() => _isGoogleLoading = false);
       }
     }
   }
@@ -75,17 +116,6 @@ class _LoginScreenState extends State<LoginScreen> {
           initialEmail: _emailController.text.trim(),
           authService: _authService,
         ),
-      ),
-    );
-  }
-
-  void _handleGoogleNotice() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Google Sign-In is not enabled yet. Please log in with Email & Password.',
-        ),
-        backgroundColor: AppColors.primary,
       ),
     );
   }
@@ -107,7 +137,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
                     icon: const Icon(Icons.arrow_back_ios_new, size: 20),
-                    onPressed: _isLoading ? null : widget.onBack,
+                    onPressed: _isBusy ? null : widget.onBack,
                   ),
                   const SizedBox(height: 20),
                 ] else
@@ -169,7 +199,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       Expanded(
                         child: InkWell(
-                          onTap: _isLoading ? null : widget.onSwitchToSignUp,
+                          onTap: _isBusy ? null : widget.onSwitchToSignUp,
                           borderRadius: BorderRadius.circular(20),
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 10),
@@ -202,7 +232,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _emailController,
-                  enabled: !_isLoading,
+                  enabled: !_isBusy,
                   keyboardType: TextInputType.emailAddress,
                   textInputAction: TextInputAction.next,
                   validator: AuthValidators.validateEmail,
@@ -230,7 +260,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _passwordController,
-                  enabled: !_isLoading,
+                  enabled: !_isBusy,
                   obscureText: _obscurePassword,
                   textInputAction: TextInputAction.done,
                   validator: (val) => AuthValidators.validatePassword(val),
@@ -263,7 +293,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
-                    onPressed: _isLoading ? null : _openForgotPassword,
+                    onPressed: _isBusy ? null : _openForgotPassword,
                     style: TextButton.styleFrom(
                       padding: EdgeInsets.zero,
                       minimumSize: Size.zero,
@@ -291,8 +321,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   width: double.infinity,
                   height: 52,
                   child: ElevatedButton(
-                    onPressed: _isLoading ? null : _submitLogin,
-                    child: _isLoading
+                    onPressed: _isBusy ? null : _submitLogin,
+                    child: _isEmailLoading
                         ? const SizedBox(
                             width: 22,
                             height: 22,
@@ -306,61 +336,17 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 20),
 
-                // "or" divider
-                Center(
-                  child: Text(
-                    'or',
-                    style: AppTypography.sans(
-                      fontSize: 13,
-                      color: AppColors.textMuted,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-
-                // Continue with Google Button
-                SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: OutlinedButton(
-                    onPressed: _isLoading ? null : _handleGoogleNotice,
-                    style: OutlinedButton.styleFrom(
-                      backgroundColor: AppColors.surface,
-                      side: const BorderSide(color: AppColors.border),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(2),
-                          child: Text(
-                            'G',
-                            style: AppTypography.sans(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              color: const Color(0xFFEA4335),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          'Continue with Google',
-                          style: AppTypography.sans(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                // Google Sign-In Button
+                GoogleSignInButton(
+                  onPressed: _isBusy ? null : _submitGoogleSignIn,
+                  isLoading: _isGoogleLoading,
                 ),
                 const SizedBox(height: 28),
 
                 // New to Loop & Lace? Sign up
                 Center(
                   child: GestureDetector(
-                    onTap: _isLoading ? null : widget.onSwitchToSignUp,
+                    onTap: _isBusy ? null : widget.onSwitchToSignUp,
                     child: RichText(
                       text: TextSpan(
                         text: 'New to Loop & Lace? ',

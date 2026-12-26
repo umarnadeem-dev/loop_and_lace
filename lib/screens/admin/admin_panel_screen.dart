@@ -1,17 +1,29 @@
 import 'package:flutter/material.dart';
 
-import '../../theme/app_theme.dart';
-import '../../data/mock_data.dart';
 import '../../models/app_models.dart';
+import '../../models/marketplace_models.dart';
+import '../../models/user_profile.dart';
+import '../../services/admin_service.dart';
+import '../../services/auth_service.dart';
+import '../../services/demo_data_seeder_service.dart';
+import '../../theme/app_theme.dart';
+import '../../utils/screen_catalog.dart';
+import 'admin_management_screens.dart';
 
 class AdminPanelScreen extends StatefulWidget {
   final VoidCallback onVendorsTap;
   final VoidCallback onNotificationTap;
+  final String? adminUid;
+  final AdminService? adminService;
+  final DemoDataSeederService? demoSeederService;
 
   const AdminPanelScreen({
     super.key,
     required this.onVendorsTap,
     required this.onNotificationTap,
+    this.adminUid,
+    this.adminService,
+    this.demoSeederService,
   });
 
   @override
@@ -19,12 +31,94 @@ class AdminPanelScreen extends StatefulWidget {
 }
 
 class _AdminPanelScreenState extends State<AdminPanelScreen> {
-  late List<VendorItem> _approvals;
+  late Stream<List<VendorApplication>> _vendorsStream;
+  late Stream<List<UserProfile>> _usersStream;
+  late Stream<List<OrderRecord>> _ordersStream;
+  bool _isUpdatingVendor = false;
+
+  AdminService get _service => widget.adminService ?? AdminService.instance;
+  DemoDataSeederService get _demoSeeder =>
+      widget.demoSeederService ?? DemoDataSeederService.instance;
+  String get _resolvedAdminUid => widget.adminUid?.trim().isNotEmpty == true
+      ? widget.adminUid!.trim()
+      : (AuthService.instance.currentUser?.uid ?? '');
 
   @override
   void initState() {
     super.initState();
-    _approvals = MockData.vendors.where((v) => v.status == 'Pending').toList();
+    _vendorsStream = _service.watchVendors();
+    _usersStream = _service.watchUsers();
+    _ordersStream = _service.watchAllOrders();
+    _initDemoDataOnce();
+  }
+
+  Future<void> _initDemoDataOnce() async {
+    final uid = _resolvedAdminUid;
+    if (uid.isEmpty || !_demoSeeder.isAvailable) return;
+    try {
+      await _demoSeeder.ensureDemoDataInitialized(adminUid: uid);
+    } catch (_) {
+      // Non-blocking background initialization.
+    }
+  }
+
+  String _formatCompactSales(int total) {
+    if (total >= 1000000) {
+      return 'Rs ${(total / 1000000).toStringAsFixed(1)}M';
+    }
+    if (total >= 1000) {
+      return 'Rs ${(total / 1000).toStringAsFixed(1)}k';
+    }
+    return 'Rs $total';
+  }
+
+  Future<void> _approveVendor(VendorApplication vendor) async {
+    setState(() => _isUpdatingVendor = true);
+    try {
+      await _service.approveVendor(vendor);
+      await _initDemoDataOnce();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${vendor.studioName} approved as vendor!'),
+          backgroundColor: AppColors.sage,
+        ),
+      );
+    } on AdminException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: const Color(0xFFD32F2F),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isUpdatingVendor = false);
+    }
+  }
+
+  Future<void> _rejectVendor(VendorApplication vendor) async {
+    setState(() => _isUpdatingVendor = true);
+    try {
+      await _service.suspendOrRejectVendor(vendor);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${vendor.studioName} application rejected.'),
+          backgroundColor: AppColors.primary,
+        ),
+      );
+    } on AdminException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: const Color(0xFFD32F2F),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isUpdatingVendor = false);
+    }
   }
 
   @override
@@ -32,170 +126,357 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Header
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Only you • Owner',
-                        style: AppTypography.sans(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Admin Panel',
-                        style: AppTypography.serif(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                    ],
-                  ),
-                  InkWell(
-                    onTap: widget.onNotificationTap,
-                    borderRadius: BorderRadius.circular(20),
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: AppColors.borderLight),
-                      ),
-                      child: const Icon(
-                        Icons.notifications_none_outlined,
-                        size: 22,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
+        child: StreamBuilder<List<OrderRecord>>(
+          stream: _ordersStream,
+          builder: (context, orderSnap) {
+            final orders = orderSnap.data ?? const <OrderRecord>[];
+            final totalSales = orders
+                .where((o) => o.status != OrderStatus.cancelled)
+                .fold<int>(0, (sum, o) => sum + o.totalAmount);
 
-              // 4 Summary Metric Cards (2x2 Grid)
-              Row(
-                children: [
-                  _buildMetricCard(
-                    value: 'Rs 1.2M',
-                    label: 'Total sales',
-                    icon: Icons.show_chart,
-                    iconColor: AppColors.primary,
-                  ),
-                  const SizedBox(width: 12),
-                  _buildMetricCard(
-                    value: '1,284',
-                    label: 'Orders',
-                    icon: Icons.inventory_2_outlined,
-                    iconColor: const Color(0xFFD47A22),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  _buildMetricCard(
-                    value: '38',
-                    label: 'Active vendors',
-                    icon: Icons.storefront_outlined,
-                    iconColor: AppColors.sage,
-                    onTap: widget.onVendorsTap,
-                  ),
-                  const SizedBox(width: 12),
-                  _buildMetricCard(
-                    value: '5.6k',
-                    label: 'Customers',
-                    icon: Icons.people_outline,
-                    iconColor: const Color(0xFF2C6496),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 22),
+            // Compute 7-weekday sales bar heights dynamically
+            final dailyTotals = List<int>.filled(7, 0);
+            for (final o in orders) {
+              if (o.status == OrderStatus.cancelled) continue;
+              final dt = o.createdAt ?? DateTime.now();
+              final idx = (dt.weekday - 1).clamp(0, 6);
+              dailyTotals[idx] += o.totalAmount;
+            }
+            final maxDaily =
+                dailyTotals.fold<int>(1, (a, b) => a > b ? a : b);
 
-              // Weekly Sales Chart
-              Text(
-                'Weekly sales',
-                style: AppTypography.serif(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: AppColors.borderLight),
-                ),
-                child: Column(
-                  children: [
-                    SizedBox(
-                      height: 110,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+            return StreamBuilder<List<VendorApplication>>(
+              stream: _vendorsStream,
+              builder: (context, vendorSnap) {
+                final vendors = vendorSnap.data ?? const <VendorApplication>[];
+                final pendingApprovals =
+                    vendors.where((v) => v.isPending).toList();
+                final activeVendorCount =
+                    vendors.where((v) => v.isActive).length;
+
+                return StreamBuilder<List<UserProfile>>(
+                  stream: _usersStream,
+                  builder: (context, userSnap) {
+                    final users = userSnap.data ?? const <UserProfile>[];
+                    final customerCount =
+                        users.where((u) => u.role == AppRole.customer).length;
+
+                    return SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20.0,
+                        vertical: 12.0,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _buildBar(height: 45, day: 'M', isPeak: false),
-                          _buildBar(height: 65, day: 'T', isPeak: false),
-                          _buildBar(height: 55, day: 'W', isPeak: false),
-                          _buildBar(height: 95, day: 'T', isPeak: true), // Peak day
-                          _buildBar(height: 70, day: 'F', isPeak: false),
-                          _buildBar(height: 80, day: 'S', isPeak: false),
-                          _buildBar(height: 40, day: 'S', isPeak: false),
+                          // Header
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Only you • Owner',
+                                    style: AppTypography.sans(
+                                      fontSize: 12,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Admin Panel',
+                                    style: AppTypography.serif(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              InkWell(
+                                onTap: widget.onNotificationTap,
+                                borderRadius: BorderRadius.circular(20),
+                                child: Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.surface,
+                                    shape: BoxShape.circle,
+                                    border:
+                                        Border.all(color: AppColors.borderLight),
+                                  ),
+                                  child: const Icon(
+                                    Icons.notifications_none_outlined,
+                                    size: 22,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 18),
+
+                          // 4 Summary Metric Cards (live Firestore stats)
+                          Row(
+                            children: [
+                              _buildMetricCard(
+                                value: _formatCompactSales(totalSales),
+                                label: 'Total sales',
+                                icon: Icons.show_chart,
+                                iconColor: AppColors.primary,
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => AdminOrdersScreen(
+                                      adminService: _service,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              _buildMetricCard(
+                                value: '${orders.length}',
+                                label: 'Orders',
+                                icon: Icons.inventory_2_outlined,
+                                iconColor: const Color(0xFFD47A22),
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => AdminOrdersScreen(
+                                      adminService: _service,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              _buildMetricCard(
+                                value: '$activeVendorCount',
+                                label: 'Active vendors',
+                                icon: Icons.storefront_outlined,
+                                iconColor: AppColors.sage,
+                                onTap: widget.onVendorsTap,
+                              ),
+                              const SizedBox(width: 12),
+                              _buildMetricCard(
+                                value: '$customerCount',
+                                label: 'Customers',
+                                icon: Icons.people_outline,
+                                iconColor: const Color(0xFF2C6496),
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => AdminUsersScreen(
+                                      adminService: _service,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 22),
+
+                          // Weekly Sales Chart (computed from Firestore orders)
+                          Text(
+                            'Weekly sales',
+                            style: AppTypography.serif(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: AppColors.borderLight),
+                            ),
+                            child: SizedBox(
+                              height: 110,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceAround,
+                                children: List.generate(7, (idx) {
+                                  const days = [
+                                    'M',
+                                    'T',
+                                    'W',
+                                    'T',
+                                    'F',
+                                    'S',
+                                    'S',
+                                  ];
+                                  final val = dailyTotals[idx];
+                                  final isPeak = val > 0 && val == maxDaily;
+                                  final barHeight = val == 0
+                                      ? 14.0
+                                      : (20 + (val / maxDaily) * 70)
+                                          .clamp(16.0, 92.0);
+                                  return _buildBar(
+                                    height: barHeight,
+                                    day: days[idx],
+                                    isPeak: isPeak,
+                                  );
+                                }),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 22),
+
+                          // Management Shortcuts
+                          Text(
+                            'Marketplace management',
+                            style: AppTypography.serif(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              _buildQuickActionChip(
+                                icon: Icons.people_outline,
+                                label: 'Users',
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => AdminUsersScreen(
+                                      adminService: _service,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              _buildQuickActionChip(
+                                icon: Icons.inventory_2_outlined,
+                                label: 'Catalog',
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        AdminCatalogModerationScreen(
+                                      adminService: _service,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              _buildQuickActionChip(
+                                icon: Icons.local_shipping_outlined,
+                                label: 'Orders',
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => AdminOrdersScreen(
+                                      adminService: _service,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              _buildQuickActionChip(
+                                icon: Icons.category_outlined,
+                                label: 'Categories',
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => AdminCategoriesScreen(
+                                      adminService: _service,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 22),
+
+                          // Vendor Approvals (real Firestore pending applications)
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Vendor approvals (${pendingApprovals.length})',
+                                style: AppTypography.serif(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: widget.onVendorsTap,
+                                child: Text(
+                                  'View all',
+                                  style: AppTypography.sans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          if (pendingApprovals.isEmpty)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: AppColors.surface,
+                                borderRadius: BorderRadius.circular(16),
+                                border:
+                                    Border.all(color: AppColors.borderLight),
+                              ),
+                              child: Text(
+                                'No pending vendor applications right now.',
+                                textAlign: TextAlign.center,
+                                style: AppTypography.sans(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            )
+                          else
+                            ...pendingApprovals.map(_buildApprovalRow),
+                          const SizedBox(height: 16),
                         ],
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 22),
-
-              // Vendor Approvals
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Vendor approvals (${_approvals.length})',
-                    style: AppTypography.serif(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: widget.onVendorsTap,
-                    child: Text(
-                      'View all',
-                      style: AppTypography.sans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-
-              ..._approvals.map((v) => _buildApprovalRow(v)),
-              const SizedBox(height: 16),
-            ],
-          ),
+                    );
+                  },
+                );
+              },
+            );
+          },
         ),
       ),
+    );
+  }
+
+  Widget _buildQuickActionChip({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return ActionChip(
+      onPressed: onTap,
+      avatar: Icon(icon, size: 16, color: AppColors.primary),
+      label: Text(
+        label,
+        style: AppTypography.sans(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: AppColors.textPrimary,
+        ),
+      ),
+      backgroundColor: AppColors.surface,
+      side: const BorderSide(color: AppColors.borderLight),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     );
   }
 
@@ -252,12 +533,14 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
     return Column(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
-        Container(
-          width: 22,
-          height: height,
-          decoration: BoxDecoration(
-            color: isPeak ? AppColors.primary : const Color(0xFFC3D8CE),
-            borderRadius: BorderRadius.circular(8),
+        Flexible(
+          child: Container(
+            width: 22,
+            height: height,
+            decoration: BoxDecoration(
+              color: isPeak ? AppColors.primary : const Color(0xFFC3D8CE),
+              borderRadius: BorderRadius.circular(8),
+            ),
           ),
         ),
         const SizedBox(height: 6),
@@ -273,7 +556,10 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
     );
   }
 
-  Widget _buildApprovalRow(VendorItem vendor) {
+  Widget _buildApprovalRow(VendorApplication vendor) {
+    final letter = vendor.studioName.isNotEmpty
+        ? vendor.studioName[0].toUpperCase()
+        : 'S';
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -293,7 +579,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
             ),
             child: Center(
               child: Text(
-                vendor.avatarLetter,
+                letter,
                 style: AppTypography.sans(
                   fontSize: 15,
                   fontWeight: FontWeight.bold,
@@ -304,22 +590,29 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              vendor.name,
-              style: AppTypography.sans(
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-                color: AppColors.textPrimary,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  vendor.studioName,
+                  style: AppTypography.sans(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                Text(
+                  vendor.location,
+                  style: AppTypography.sans(
+                    fontSize: 11,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
             ),
           ),
-          // Reject button [✕]
           GestureDetector(
-            onTap: () {
-              setState(() {
-                _approvals.remove(vendor);
-              });
-            },
+            onTap: _isUpdatingVendor ? null : () => _rejectVendor(vendor),
             child: Container(
               padding: const EdgeInsets.all(7),
               decoration: BoxDecoration(
@@ -327,24 +620,16 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: AppColors.borderLight),
               ),
-              child: const Icon(Icons.close, size: 14, color: AppColors.textSecondary),
+              child: const Icon(
+                Icons.close,
+                size: 14,
+                color: AppColors.textSecondary,
+              ),
             ),
           ),
           const SizedBox(width: 8),
-          // Accept button [✓]
           GestureDetector(
-            onTap: () {
-              setState(() {
-                vendor.status = 'Active';
-                _approvals.remove(vendor);
-              });
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('${vendor.name} approved as vendor!'),
-                  backgroundColor: AppColors.sage,
-                ),
-              );
-            },
+            onTap: _isUpdatingVendor ? null : () => _approveVendor(vendor),
             child: Container(
               padding: const EdgeInsets.all(7),
               decoration: BoxDecoration(

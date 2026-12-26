@@ -1,0 +1,289 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function isApprovedVendor() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['vendor', 'admin'];
+    }
+
+    // User Profiles: users/{uid}
+    // - Users can read & update their own editable profile fields.
+    // - New users must start with role == 'customer'.
+    // - Users CANNOT elevate their own role to 'vendor' or 'admin'.
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.role == 'customer'
+        && request.resource.data.keys().hasAll(['uid', 'name', 'email', 'role']);
+
+      allow update: if isAdmin()
+        || (
+          isOwner(uid)
+          && !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['role', 'uid', 'createdAt'])
+        );
+
+      allow delete: if isAdmin();
+
+      // User Addresses: users/{uid}/addresses/{addressId}
+      // - Each user can only read, create, update, and delete their own addresses.
+      match /addresses/{addressId} {
+        allow read: if isOwner(uid);
+
+        allow create: if isOwner(uid)
+          && request.resource.data.keys().hasAll([
+            'recipientName',
+            'phone',
+            'streetAddress',
+            'city',
+            'postalCode',
+            'addressType',
+            'isDefault'
+          ])
+          && request.resource.data.recipientName is string
+          && request.resource.data.phone is string
+          && request.resource.data.streetAddress is string
+          && request.resource.data.city is string
+          && request.resource.data.isDefault is bool;
+
+        allow update: if isOwner(uid)
+          && !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['createdAt'])
+          && request.resource.data.isDefault is bool;
+
+        allow delete: if isOwner(uid);
+      }
+
+      // User Favorites / Wishlist: users/{uid}/favorites/{productId}
+      match /favorites/{productId} {
+        allow read, write: if isOwner(uid);
+      }
+
+      // Shopping Cart: users/{uid}/cart/{cartItemId}
+      match /cart/{cartItemId} {
+        allow read, write: if isOwner(uid);
+      }
+
+      // Pattern Reading Progress: users/{uid}/pattern_progress/{productId}
+      match /pattern_progress/{productId} {
+        allow read, write: if isOwner(uid);
+      }
+
+      // User Notifications: users/{uid}/notifications/{notifId}
+      match /notifications/{notifId} {
+        allow read, update, delete: if isOwner(uid) || isAdmin();
+        allow create: if isSignedIn();
+      }
+    }
+
+    // Vendor Applications & Storefronts: vendors/{vendorId}
+    // - Applicants create their own Pending application (vendorId == request.auth.uid).
+    // - Only Admins can approve ('Active') or suspend ('Suspended') vendors.
+    match /vendors/{vendorId} {
+      allow read: if (resource != null && resource.data.status == 'Active')
+        || isOwner(vendorId)
+        || isAdmin();
+
+      allow create: if isOwner(vendorId)
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.status == 'Pending'
+        && request.resource.data.rating == 0
+        && request.resource.data.totalOrders == 0
+        && request.resource.data.reviewsCount == 0;
+
+      allow update: if isAdmin()
+        || (
+          isOwner(vendorId)
+          && resource.data.status == 'Active'
+          && !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['ownerUid', 'status', 'rating', 'totalOrders', 'reviewsCount', 'createdAt'])
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // Categories: categories/{categoryId}
+    match /categories/{categoryId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin()
+        || (isSignedIn() && categoryId in ['cat_amigurumi', 'cat_wearables', 'cat_blankets', 'cat_bags']);
+      allow update, delete: if isAdmin();
+    }
+
+    // Orders: orders/{orderId}
+    match /orders/{orderId} {
+      allow create: if isAdmin()
+        || (
+          isSignedIn()
+          && request.resource.data.customerId == request.auth.uid
+          && request.resource.data.status == 'pending'
+          && request.resource.data.totalAmount is int
+          && request.resource.data.totalAmount >= 0
+        );
+
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.customerId == request.auth.uid)
+        || (isApprovedVendor() && request.auth.uid in resource.data.vendorIds)
+        || (isApprovedVendor() && 'seed' in resource.data.vendorIds);
+
+      allow update: if isAdmin()
+        || (
+          isApprovedVendor()
+          && resource.data.vendorIds is list
+          && (request.auth.uid in resource.data.vendorIds || 'seed' in resource.data.vendorIds)
+          && !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['customerId', 'totalAmount', 'items', 'createdAt'])
+        )
+        || (
+          isSignedIn()
+          && resource.data.customerId == request.auth.uid
+          && resource.data.status == 'pending'
+          && request.resource.data.status == 'cancelled'
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // Custom Crochet Order Requests: custom_requests/{requestId}
+    match /custom_requests/{requestId} {
+      allow create: if isAdmin()
+        || (
+          isSignedIn()
+          && request.resource.data.customerId == request.auth.uid
+          && request.resource.data.status == 'reviewing'
+        );
+
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.customerId == request.auth.uid)
+        || isApprovedVendor();
+
+      allow update: if isAdmin()
+        || (
+          isSignedIn()
+          && resource.data.customerId == request.auth.uid
+          && !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['customerId', 'createdAt'])
+        )
+        || (
+          isApprovedVendor()
+          && !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['customerId', 'createdAt'])
+        );
+
+      allow delete: if isAdmin()
+        || (isSignedIn() && resource.data.customerId == request.auth.uid);
+    }
+
+    // Product Reviews: reviews/{reviewId}
+    match /reviews/{reviewId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin()
+        || (
+          isSignedIn()
+          && request.resource.data.customerId == request.auth.uid
+          && request.resource.data.rating >= 1
+          && request.resource.data.rating <= 5
+        );
+      allow update, delete: if isAdmin()
+        || (isSignedIn() && resource.data.customerId == request.auth.uid);
+    }
+
+    // Support Tickets: support_tickets/{ticketId}
+    match /support_tickets/{ticketId} {
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid;
+      allow read, update, delete: if isAdmin()
+        || (isSignedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // Products & Crochet Patterns: products/{productId}
+    // - Only approved vendors (or admins) can create/update/delete their own listings.
+    // - Seed documents can be migrated once with deterministic IDs.
+    match /products/{productId} {
+      allow read: if isSignedIn();
+
+      allow create: if (
+          isApprovedVendor()
+          && request.resource.data.vendorId == request.auth.uid
+          && request.resource.data.keys().hasAll([
+            'vendorId',
+            'maker',
+            'title',
+            'price',
+            'category',
+            'isPattern'
+          ])
+          && request.resource.data.price is int
+          && request.resource.data.price >= 0
+          && request.resource.data.isPattern is bool
+        )
+        || (
+          isSignedIn()
+          && request.resource.data.isSeed == true
+          && request.resource.data.vendorId == 'seed'
+          && productId in ['prod_1', 'prod_2', 'prod_3', 'prod_4', 'pat_1', 'pat_2', 'pat_3']
+        );
+
+      allow update: if isAdmin()
+        || (
+          isApprovedVendor()
+          && resource.data.vendorId == request.auth.uid
+          && !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['vendorId', 'createdAt'])
+        );
+
+      allow delete: if isAdmin()
+        || (isApprovedVendor() && resource.data.vendorId == request.auth.uid);
+
+      // Individual pattern steps: products/{productId}/steps/{stepId}
+      match /steps/{stepId} {
+        allow read: if isSignedIn();
+
+        allow create: if isAdmin()
+          || (
+            isApprovedVendor()
+            && getAfter(/databases/$(database)/documents/products/$(productId)).data.vendorId == request.auth.uid
+          )
+          || (
+            isSignedIn()
+            && productId in ['prod_1', 'pat_1', 'pat_2', 'pat_3']
+            && getAfter(/databases/$(database)/documents/products/$(productId)).data.vendorId == 'seed'
+          );
+
+        allow update, delete: if isAdmin()
+          || (
+            isApprovedVendor()
+            && get(/databases/$(database)/documents/products/$(productId)).data.vendorId == request.auth.uid
+          );
+      }
+    }
+
+    // App Metadata (e.g., one-time demo seed completion marker)
+    match /app_metadata/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Deny all other collections by default until their phases are implemented.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,16 +1,19 @@
 import 'package:flutter/material.dart';
 
 import '../../services/auth_service.dart';
+import '../../services/user_profile_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/auth_validators.dart';
 import '../../utils/screen_catalog.dart';
 import '../../widgets/auth_message_banner.dart';
+import '../../widgets/google_sign_in_button.dart';
 
 class SignUpScreen extends StatefulWidget {
   final Function(AppRole) onSignUpSuccess;
   final VoidCallback onSwitchToLogin;
   final VoidCallback onBack;
   final AuthService? authService;
+  final UserProfileService? userProfileService;
 
   const SignUpScreen({
     super.key,
@@ -18,6 +21,7 @@ class SignUpScreen extends StatefulWidget {
     required this.onSwitchToLogin,
     required this.onBack,
     this.authService,
+    this.userProfileService,
   });
 
   @override
@@ -34,11 +38,15 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
-  bool _isLoading = false;
+  bool _isEmailLoading = false;
+  bool _isGoogleLoading = false;
   String? _errorMessage;
   AppRole _selectedRole = AppRole.customer;
 
+  bool get _isBusy => _isEmailLoading || _isGoogleLoading;
   AuthService get _authService => widget.authService ?? AuthService.instance;
+  UserProfileService get _userProfileService =>
+      widget.userProfileService ?? UserProfileService.instance;
 
   @override
   void dispose() {
@@ -57,21 +65,83 @@ class _SignUpScreenState extends State<SignUpScreen> {
       return;
     }
 
-    setState(() => _isLoading = true);
+    setState(() => _isEmailLoading = true);
     try {
-      await _authService.signUp(
+      final credential = await _authService.signUp(
         fullName: _nameController.text.trim(),
         email: _emailController.text.trim(),
         password: _passwordController.text,
       );
+      final applyAsVendor = _selectedRole == AppRole.vendor;
+      if (credential.user != null) {
+        await _userProfileService.ensureUserDocument(
+          credential.user!,
+          preferredName: _nameController.text.trim(),
+          applyAsVendor: applyAsVendor,
+        );
+      }
       if (!mounted) return;
-      widget.onSignUpSuccess(_selectedRole);
+      if (applyAsVendor) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Account created! Your vendor application has been submitted for admin approval.',
+            ),
+            backgroundColor: AppColors.primary,
+          ),
+        );
+      }
+      widget.onSignUpSuccess(AppRole.customer);
     } on AuthException catch (e) {
+      if (!mounted) return;
+      setState(() => _errorMessage = e.message);
+    } on UserProfileException catch (e) {
       if (!mounted) return;
       setState(() => _errorMessage = e.message);
     } finally {
       if (mounted) {
-        setState(() => _isLoading = false);
+        setState(() => _isEmailLoading = false);
+      }
+    }
+  }
+
+  Future<void> _submitGoogleSignUp() async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _errorMessage = null;
+      _isGoogleLoading = true;
+    });
+    try {
+      final credential = await _authService.signInWithGoogle();
+      if (credential == null) return;
+      final applyAsVendor = _selectedRole == AppRole.vendor;
+      if (credential.user != null) {
+        await _userProfileService.ensureUserDocument(
+          credential.user!,
+          applyAsVendor: applyAsVendor,
+        );
+      }
+      if (!mounted) return;
+      if (applyAsVendor) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Signed in! Your vendor application has been submitted for admin approval.',
+            ),
+            backgroundColor: AppColors.primary,
+          ),
+        );
+      }
+      widget.onSignUpSuccess(AppRole.customer);
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      setState(() => _errorMessage = e.message);
+    } on UserProfileException catch (e) {
+      if (!mounted) return;
+      setState(() => _errorMessage = e.message);
+    } finally {
+      if (mounted) {
+        setState(() => _isGoogleLoading = false);
       }
     }
   }
@@ -99,7 +169,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
                   icon: const Icon(Icons.arrow_back_ios_new, size: 20),
-                  onPressed: _isLoading ? null : widget.onBack,
+                  onPressed: _isBusy ? null : widget.onBack,
                 ),
                 const SizedBox(height: 20),
 
@@ -134,7 +204,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     children: [
                       Expanded(
                         child: InkWell(
-                          onTap: _isLoading ? null : widget.onSwitchToLogin,
+                          onTap: _isBusy ? null : widget.onSwitchToLogin,
                           borderRadius: BorderRadius.circular(20),
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 10),
@@ -192,7 +262,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _nameController,
-                  enabled: !_isLoading,
+                  enabled: !_isBusy,
                   textCapitalization: TextCapitalization.words,
                   textInputAction: TextInputAction.next,
                   validator: AuthValidators.validateFullName,
@@ -216,7 +286,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _emailController,
-                  enabled: !_isLoading,
+                  enabled: !_isBusy,
                   keyboardType: TextInputType.emailAddress,
                   textInputAction: TextInputAction.next,
                   validator: AuthValidators.validateEmail,
@@ -240,7 +310,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _passwordController,
-                  enabled: !_isLoading,
+                  enabled: !_isBusy,
                   obscureText: _obscurePassword,
                   textInputAction: TextInputAction.next,
                   validator: (val) =>
@@ -277,7 +347,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _confirmPasswordController,
-                  enabled: !_isLoading,
+                  enabled: !_isBusy,
                   obscureText: _obscureConfirmPassword,
                   textInputAction: TextInputAction.done,
                   validator: (val) => AuthValidators.validateConfirmPassword(
@@ -331,7 +401,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                       child: _buildRoleCard(
                         role: AppRole.vendor,
                         title: 'Vendor',
-                        subtitle: 'Sell my crochet',
+                        subtitle: 'Apply to sell',
                       ),
                     ),
                   ],
@@ -348,8 +418,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   width: double.infinity,
                   height: 52,
                   child: ElevatedButton(
-                    onPressed: _isLoading ? null : _submitSignUp,
-                    child: _isLoading
+                    onPressed: _isBusy ? null : _submitSignUp,
+                    child: _isEmailLoading
                         ? const SizedBox(
                             width: 22,
                             height: 22,
@@ -360,6 +430,13 @@ class _SignUpScreenState extends State<SignUpScreen> {
                           )
                         : const Text('Create account'),
                   ),
+                ),
+                const SizedBox(height: 20),
+
+                // Google Sign-In Button
+                GoogleSignInButton(
+                  onPressed: _isBusy ? null : _submitGoogleSignUp,
+                  isLoading: _isGoogleLoading,
                 ),
                 const SizedBox(height: 16),
 
@@ -389,7 +466,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
   }) {
     final isSelected = _selectedRole == role;
     return GestureDetector(
-      onTap: _isLoading
+      onTap: _isBusy
           ? null
           : () {
               setState(() {

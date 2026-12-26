@@ -1,5 +1,6 @@
 class ProductItem {
   final String id;
+  final String vendorId;
   final String title;
   final String maker;
   final int price;
@@ -15,6 +16,7 @@ class ProductItem {
 
   ProductItem({
     required this.id,
+    this.vendorId = '',
     required this.title,
     required this.maker,
     required this.price,

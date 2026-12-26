@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 
-import '../../theme/app_theme.dart';
-import '../../data/mock_data.dart';
 import '../../models/app_models.dart';
+import '../../models/catalog_models.dart';
+import '../../services/auth_service.dart';
+import '../../services/cart_wishlist_service.dart';
+import '../../services/catalog_service.dart';
+import '../../theme/app_theme.dart';
 import '../../widgets/crochet_image.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
+  final String? uid;
   final String userName;
   final String? userEmail;
   final Function(ProductItem) onProductTap;
@@ -14,9 +18,12 @@ class CustomerHomeScreen extends StatefulWidget {
   final VoidCallback onExploreBannerTap;
   final VoidCallback onSeeAllTrendingTap;
   final VoidCallback? onCustomOrderTap;
+  final CatalogService? catalogService;
+  final CartWishlistService? cartWishlistService;
 
   const CustomerHomeScreen({
     super.key,
+    this.uid,
     this.userName = 'Crafter',
     this.userEmail,
     required this.onProductTap,
@@ -25,6 +32,8 @@ class CustomerHomeScreen extends StatefulWidget {
     required this.onExploreBannerTap,
     required this.onSeeAllTrendingTap,
     this.onCustomOrderTap,
+    this.catalogService,
+    this.cartWishlistService,
   });
 
   @override
@@ -35,14 +44,38 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   String _selectedCategory = 'All';
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  late Stream<List<CategoryItem>> _categoriesStream;
+  late Stream<List<CatalogListing>> _productsStream;
+  late Stream<Set<String>> _favoriteIdsStream;
 
-  final List<String> _categories = [
-    'All',
-    'Amigurumi',
-    'Wearables',
-    'Blankets',
-    'Bags',
-  ];
+  CatalogService get _catalogService =>
+      widget.catalogService ?? CatalogService.instance;
+  CartWishlistService get _cartWishlistService =>
+      widget.cartWishlistService ?? CartWishlistService.instance;
+  String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
+      ? widget.uid!.trim()
+      : (AuthService.instance.currentUser?.uid ?? '');
+
+  @override
+  void initState() {
+    super.initState();
+    _categoriesStream = _catalogService.watchCategories();
+    _productsStream = _catalogService.watchListings(isPattern: false);
+    _favoriteIdsStream = _cartWishlistService.watchFavoriteIds(_resolvedUid);
+  }
+
+  @override
+  void didUpdateWidget(covariant CustomerHomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.catalogService != widget.catalogService) {
+      _categoriesStream = _catalogService.watchCategories();
+      _productsStream = _catalogService.watchListings(isPattern: false);
+    }
+    if (oldWidget.uid != widget.uid ||
+        oldWidget.cartWishlistService != widget.cartWishlistService) {
+      _favoriteIdsStream = _cartWishlistService.watchFavoriteIds(_resolvedUid);
+    }
+  }
 
   @override
   void dispose() {
@@ -52,14 +85,6 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final filteredProducts = MockData.products.where((p) {
-      final matchesCat =
-          _selectedCategory == 'All' || p.category == _selectedCategory;
-      final matchesQuery = _searchQuery.isEmpty ||
-          p.title.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          p.maker.toLowerCase().contains(_searchQuery.toLowerCase());
-      return matchesCat && matchesQuery;
-    }).toList();
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -304,43 +329,67 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               ),
               const SizedBox(height: 22),
 
-              // Category Chips
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: _categories.map((cat) {
-                    final isSelected = _selectedCategory == cat;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8.0),
-                      child: ChoiceChip(
-                        label: Text(cat),
-                        selected: isSelected,
-                        onSelected: (selected) {
-                          if (selected) {
-                            setState(() {
-                              _selectedCategory = cat;
-                            });
-                          }
-                        },
-                        labelStyle: AppTypography.sans(
-                          fontSize: 13,
-                          fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                          color: isSelected ? Colors.white : AppColors.textPrimary,
-                        ),
-                        backgroundColor: AppColors.surface,
-                        selectedColor: AppColors.primary,
-                        showCheckmark: false,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20),
-                          side: BorderSide(
-                            color: isSelected ? AppColors.primary : AppColors.border,
+              // Category Chips (dynamic from Firestore `categories`)
+              StreamBuilder<List<CategoryItem>>(
+                stream: _categoriesStream,
+                builder: (context, catSnap) {
+                  final dynamicNames = (catSnap.data ?? const <CategoryItem>[])
+                      .map((c) => c.name)
+                      .where((name) => name.isNotEmpty)
+                      .toList();
+                  final categories = <String>[
+                    'All',
+                    ...(dynamicNames.isNotEmpty
+                        ? dynamicNames
+                        : const ['Amigurumi', 'Wearables', 'Blankets', 'Bags']),
+                  ];
+                  return SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: categories.map((cat) {
+                        final isSelected = _selectedCategory == cat;
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 8.0),
+                          child: ChoiceChip(
+                            label: Text(cat),
+                            selected: isSelected,
+                            onSelected: (selected) {
+                              if (selected) {
+                                setState(() {
+                                  _selectedCategory = cat;
+                                });
+                              }
+                            },
+                            labelStyle: AppTypography.sans(
+                              fontSize: 13,
+                              fontWeight: isSelected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: isSelected
+                                  ? Colors.white
+                                  : AppColors.textPrimary,
+                            ),
+                            backgroundColor: AppColors.surface,
+                            selectedColor: AppColors.primary,
+                            showCheckmark: false,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20),
+                              side: BorderSide(
+                                color: isSelected
+                                    ? AppColors.primary
+                                    : AppColors.border,
+                              ),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
                           ),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      ),
-                    );
-                  }).toList(),
-                ),
+                        );
+                      }).toList(),
+                    ),
+                  );
+                },
               ),
               const SizedBox(height: 24),
 
@@ -371,43 +420,109 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               ),
               const SizedBox(height: 14),
 
-              // Product Cards Grid
-              if (filteredProducts.isEmpty)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 36),
-                  child: Center(
-                    child: Column(
-                      children: [
-                        const Icon(Icons.search_off, size: 40, color: AppColors.textMuted),
-                        const SizedBox(height: 8),
-                        Text(
-                          'No items found matching "$_searchQuery"',
+              // Product Cards Grid (real-time from Firestore `products`)
+              StreamBuilder<List<CatalogListing>>(
+                stream: _productsStream,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting &&
+                      !snapshot.hasData) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 40),
+                      child: Center(
+                        child: CircularProgressIndicator(
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    );
+                  }
+
+                  if (snapshot.hasError) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 32),
+                      child: Center(
+                        child: Text(
+                          'Unable to load handmade products right now.',
                           style: AppTypography.sans(
                             fontSize: 13,
                             color: AppColors.textSecondary,
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                )
-              else
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    crossAxisSpacing: 14,
-                    mainAxisSpacing: 14,
-                    childAspectRatio: 0.72,
-                  ),
-                  itemCount: filteredProducts.length,
-                  itemBuilder: (context, index) {
-                    final product = filteredProducts[index];
-                    return _buildProductCard(product);
-                  },
-                ),
+                      ),
+                    );
+                  }
+
+                  final allProducts = snapshot.data ?? const [];
+                  final filteredProducts = allProducts
+                      .where((p) {
+                        final matchesCat = _selectedCategory == 'All' ||
+                            p.category.toLowerCase() ==
+                                _selectedCategory.toLowerCase();
+                        final matchesQuery = _searchQuery.isEmpty ||
+                            p.title
+                                .toLowerCase()
+                                .contains(_searchQuery.toLowerCase()) ||
+                            p.maker
+                                .toLowerCase()
+                                .contains(_searchQuery.toLowerCase());
+                        return matchesCat && matchesQuery;
+                      })
+                      .map((e) => e.toProductItem())
+                      .toList();
+
+                  if (filteredProducts.isEmpty) {
+                    return Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(vertical: 36),
+                      child: Center(
+                        child: Column(
+                          children: [
+                            const Icon(
+                              Icons.search_off,
+                              size: 40,
+                              color: AppColors.textMuted,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _searchQuery.isNotEmpty
+                                  ? 'No items found matching "$_searchQuery"'
+                                  : 'No handmade items available in $_selectedCategory yet.',
+                              textAlign: TextAlign.center,
+                              style: AppTypography.sans(
+                                fontSize: 13,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+
+                  return StreamBuilder<Set<String>>(
+                    stream: _favoriteIdsStream,
+                    builder: (context, favSnap) {
+                      final favoriteIds = favSnap.data ?? const <String>{};
+                      return GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          crossAxisSpacing: 14,
+                          mainAxisSpacing: 14,
+                          childAspectRatio: 0.72,
+                        ),
+                        itemCount: filteredProducts.length,
+                        itemBuilder: (context, index) {
+                          final product = filteredProducts[index];
+                          product.isFavorite = favoriteIds.contains(product.id);
+                          return _buildProductCard(product);
+                        },
+                      );
+                    },
+                  );
+                },
+              ),
               if (widget.onCustomOrderTap != null) ...[
                 const SizedBox(height: 20),
                 GestureDetector(
@@ -503,10 +618,41 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     top: 8,
                     right: 8,
                     child: GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          product.isFavorite = !product.isFavorite;
-                        });
+                      onTap: () async {
+                        if (_resolvedUid.isEmpty ||
+                            !_cartWishlistService.isAvailable) {
+                          setState(() {
+                            product.isFavorite = !product.isFavorite;
+                          });
+                          return;
+                        }
+                        try {
+                          final added =
+                              await _cartWishlistService.toggleFavorite(
+                            uid: _resolvedUid,
+                            product: product,
+                          );
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                added
+                                    ? '${product.title} saved to wishlist'
+                                    : '${product.title} removed from wishlist',
+                              ),
+                              duration: const Duration(seconds: 1),
+                              backgroundColor: AppColors.primary,
+                            ),
+                          );
+                        } on CartWishlistException catch (e) {
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(e.message),
+                              backgroundColor: const Color(0xFFD32F2F),
+                            ),
+                          );
+                        }
                       },
                       child: Container(
                         padding: const EdgeInsets.all(6),

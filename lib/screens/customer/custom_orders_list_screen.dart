@@ -1,17 +1,28 @@
 import 'package:flutter/material.dart';
 
-import '../../theme/app_theme.dart';
-import '../../data/mock_data.dart';
 import '../../models/app_models.dart';
+import '../../models/marketplace_models.dart';
+import '../../services/auth_service.dart';
+import '../../services/engagement_service.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/crochet_image.dart';
 
 class CustomOrdersListScreen extends StatefulWidget {
+  final String? uid;
+  final bool isVendorView;
+  final String? studioName;
   final VoidCallback onBack;
   final VoidCallback onNewCustomOrderTap;
+  final EngagementService? engagementService;
 
   const CustomOrdersListScreen({
     super.key,
+    this.uid,
+    this.isVendorView = false,
+    this.studioName,
     required this.onBack,
     required this.onNewCustomOrderTap,
+    this.engagementService,
   });
 
   @override
@@ -19,12 +30,132 @@ class CustomOrdersListScreen extends StatefulWidget {
 }
 
 class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
-  late List<CustomRequestItem> _requests;
+  late Stream<List<CustomOrderRecord>> _requestsStream;
+  bool _isUpdating = false;
+
+  EngagementService get _service =>
+      widget.engagementService ?? EngagementService.instance;
+  String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
+      ? widget.uid!.trim()
+      : (AuthService.instance.currentUser?.uid ?? '');
 
   @override
   void initState() {
     super.initState();
-    _requests = List.from(MockData.customRequests);
+    _requestsStream = _buildStream();
+  }
+
+  Stream<List<CustomOrderRecord>> _buildStream() {
+    if (widget.isVendorView) {
+      return _service.watchVendorCustomRequests(
+        vendorId: _resolvedUid,
+        studioName: widget.studioName,
+      );
+    }
+    return _service.watchCustomerCustomRequests(_resolvedUid);
+  }
+
+  @override
+  void didUpdateWidget(covariant CustomOrdersListScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.uid != widget.uid ||
+        oldWidget.isVendorView != widget.isVendorView ||
+        oldWidget.engagementService != widget.engagementService) {
+      _requestsStream = _buildStream();
+    }
+  }
+
+  Future<void> _sendQuoteDialog(CustomOrderRecord req) async {
+    final quoted = await showDialog<int>(
+      context: context,
+      builder: (dialogCtx) => _QuotePriceDialog(
+        estimatedBudget: req.estimatedBudget,
+      ),
+    );
+
+    if (quoted == null || !mounted) return;
+    setState(() => _isUpdating = true);
+    try {
+      await _service.sendCustomQuote(
+        request: req,
+        vendorId: _resolvedUid,
+        makerName: widget.studioName ?? 'Sage Studio',
+        quotedPrice: quoted,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Quote of Rs $quoted sent to ${req.customerName}!'),
+          backgroundColor: AppColors.sage,
+        ),
+      );
+    } on EngagementException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: const Color(0xFFD32F2F),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isUpdating = false);
+    }
+  }
+
+  Future<void> _acceptQuote(CustomOrderRecord req) async {
+    setState(() => _isUpdating = true);
+    try {
+      await _service.acceptCustomQuote(req);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Quote accepted! ${req.makerName} has commenced crafting your piece.',
+          ),
+          backgroundColor: AppColors.sage,
+        ),
+      );
+    } on EngagementException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: const Color(0xFFD32F2F),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isUpdating = false);
+    }
+  }
+
+  Future<void> _updateStatus(
+    CustomOrderRecord req,
+    CustomRequestStatus status,
+  ) async {
+    setState(() => _isUpdating = true);
+    try {
+      await _service.updateCustomRequestStatus(
+        requestId: req.id,
+        status: status,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Custom order status updated!'),
+          backgroundColor: AppColors.sage,
+        ),
+      );
+    } on EngagementException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: const Color(0xFFD32F2F),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isUpdating = false);
+    }
   }
 
   @override
@@ -35,11 +166,17 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
         backgroundColor: AppColors.background,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new, size: 18, color: AppColors.textPrimary),
+          icon: const Icon(
+            Icons.arrow_back_ios_new,
+            size: 18,
+            color: AppColors.textPrimary,
+          ),
           onPressed: widget.onBack,
         ),
         title: Text(
-          'Custom Orders & Quotes',
+          widget.isVendorView
+              ? 'Custom Request Queue'
+              : 'Custom Orders & Quotes',
           style: AppTypography.serif(
             fontSize: 20,
             fontWeight: FontWeight.bold,
@@ -54,21 +191,28 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Info banner
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
                   color: AppColors.blush.withValues(alpha: 0.5),
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.primaryLight.withValues(alpha: 0.4)),
+                  border: Border.all(
+                    color: AppColors.primaryLight.withValues(alpha: 0.4),
+                  ),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.auto_awesome, color: AppColors.primary, size: 20),
+                    const Icon(
+                      Icons.auto_awesome,
+                      color: AppColors.primary,
+                      size: 20,
+                    ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Artisans will review your photos, size & yarn requests and send a customized quote within 24 hours.',
+                        widget.isVendorView
+                            ? 'Review bespoke customer requests, send tailored PKR quotes, and update crafting progress.'
+                            : 'Artisans will review your size & yarn requests and send a customized quote.',
                         style: AppTypography.sans(
                           fontSize: 12,
                           color: AppColors.primaryDark,
@@ -79,55 +223,98 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 18),
-
-              // Custom Requests List
+              const SizedBox(height: 14),
+              if (_isUpdating) ...[
+                const LinearProgressIndicator(
+                  color: AppColors.primary,
+                  backgroundColor: AppColors.blush,
+                ),
+                const SizedBox(height: 10),
+              ],
               Expanded(
-                child: _requests.isEmpty
-                    ? Center(
+                child: StreamBuilder<List<CustomOrderRecord>>(
+                  stream: _requestsStream,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting &&
+                        !snapshot.hasData) {
+                      return const Center(
+                        child: CircularProgressIndicator(
+                          color: AppColors.primary,
+                        ),
+                      );
+                    }
+                    if (snapshot.hasError) {
+                      return Center(
+                        child: Text(
+                          'Unable to load custom order requests right now.',
+                          style: AppTypography.sans(
+                            fontSize: 13,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      );
+                    }
+
+                    final requests = snapshot.data ?? const [];
+                    if (requests.isEmpty) {
+                      return Center(
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const Icon(Icons.design_services_outlined, size: 48, color: AppColors.textMuted),
+                            const Icon(
+                              Icons.design_services_outlined,
+                              size: 48,
+                              color: AppColors.textMuted,
+                            ),
                             const SizedBox(height: 12),
                             Text(
                               'No custom requests yet',
-                              style: AppTypography.serif(fontSize: 16, color: AppColors.textPrimary),
+                              style: AppTypography.serif(
+                                fontSize: 16,
+                                color: AppColors.textPrimary,
+                              ),
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Describe your dream crochet piece to our makers!',
-                              style: AppTypography.sans(fontSize: 12, color: AppColors.textSecondary),
+                              widget.isVendorView
+                                  ? 'New customer custom requests will appear here.'
+                                  : 'Describe your dream crochet piece to our makers!',
+                              style: AppTypography.sans(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                              ),
                             ),
                           ],
                         ),
-                      )
-                    : ListView.builder(
-                        itemCount: _requests.length,
-                        itemBuilder: (context, index) {
-                          final req = _requests[index];
-                          return _buildCustomRequestCard(req);
-                        },
-                      ),
-              ),
+                      );
+                    }
 
-              // Button to Request New Piece
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton.icon(
-                  onPressed: widget.onNewCustomOrderTap,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Start New Custom Order'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
+                    return ListView.builder(
+                      itemCount: requests.length,
+                      itemBuilder: (context, index) =>
+                          _buildCustomRequestCard(requests[index]),
+                    );
+                  },
+                ),
+              ),
+              if (!widget.isVendorView) ...[
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    onPressed: widget.onNewCustomOrderTap,
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Start New Custom Order'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 10),
+                const SizedBox(height: 10),
+              ],
             ],
           ),
         ),
@@ -135,7 +322,7 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
     );
   }
 
-  Widget _buildCustomRequestCard(CustomRequestItem req) {
+  Widget _buildCustomRequestCard(CustomOrderRecord req) {
     Color statusBg = AppColors.statusPending;
     Color statusTextColor = AppColors.statusPendingText;
     if (req.status == CustomRequestStatus.quoteSent) {
@@ -147,6 +334,9 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
     } else if (req.status == CustomRequestStatus.completed) {
       statusBg = AppColors.statusActive;
       statusTextColor = AppColors.statusActiveText;
+    } else if (req.status == CustomRequestStatus.declined) {
+      statusBg = const Color(0xFFFFEBEE);
+      statusTextColor = const Color(0xFFC62828);
     }
 
     return Container(
@@ -171,11 +361,19 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Request #${req.id}',
-                style: AppTypography.sans(fontSize: 11, color: AppColors.textMuted),
+                widget.isVendorView
+                    ? 'From ${req.customerName}'
+                    : 'Request #${req.id.substring(0, req.id.length >= 6 ? 6 : req.id.length).toUpperCase()}',
+                style: AppTypography.sans(
+                  fontSize: 11,
+                  color: AppColors.textMuted,
+                ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: statusBg,
                   borderRadius: BorderRadius.circular(12),
@@ -192,28 +390,47 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
             ],
           ),
           const SizedBox(height: 8),
-          Text(
-            req.title,
-            style: AppTypography.serif(
-              fontSize: 15,
-              fontWeight: FontWeight.bold,
-              color: AppColors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            req.description,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: AppTypography.sans(
-              fontSize: 12,
-              color: AppColors.textSecondary,
-              height: 1.3,
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (req.referenceImagePath.isNotEmpty) ...[
+                CrochetImage(
+                  imagePath: req.referenceImagePath,
+                  width: 50,
+                  height: 50,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      req.title,
+                      style: AppTypography.serif(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      req.description,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.sans(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
-
-          // Specs row
           Wrap(
             spacing: 8,
             runSpacing: 6,
@@ -222,13 +439,13 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
               _buildSpecTag('Color', req.colorName),
               _buildSpecTag('Size', req.size),
               _buildSpecTag('Maker', req.makerName),
+              if (req.requestedDeadline.isNotEmpty)
+                _buildSpecTag('Due', req.requestedDeadline),
             ],
           ),
           const SizedBox(height: 12),
           const Divider(height: 1, color: AppColors.borderLight),
           const SizedBox(height: 10),
-
-          // Quote & Actions
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -237,10 +454,15 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
                 children: [
                   Text(
                     req.quotedPrice != null ? 'Maker Quote' : 'Budget Estimate',
-                    style: AppTypography.sans(fontSize: 10, color: AppColors.textMuted),
+                    style: AppTypography.sans(
+                      fontSize: 10,
+                      color: AppColors.textMuted,
+                    ),
                   ),
                   Text(
-                    req.quotedPrice != null ? 'Rs ${req.quotedPrice}' : req.estimatedBudget,
+                    req.quotedPrice != null
+                        ? 'Rs ${req.quotedPrice}'
+                        : req.estimatedBudget,
                     style: AppTypography.sans(
                       fontSize: 14,
                       fontWeight: FontWeight.bold,
@@ -249,47 +471,77 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
                   ),
                 ],
               ),
-              if (req.status == CustomRequestStatus.quoteSent) ...[
+              if (!widget.isVendorView &&
+                  req.status == CustomRequestStatus.quoteSent)
                 ElevatedButton(
-                  onPressed: () {
-                    setState(() {
-                      req.status = CustomRequestStatus.inProgress;
-                    });
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Quote accepted! ${req.makerName} has commenced crafting your piece.'),
-                        backgroundColor: AppColors.sage,
-                      ),
-                    );
-                  },
+                  onPressed: _isUpdating ? null : () => _acceptQuote(req),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.sage,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
                     minimumSize: Size.zero,
                   ),
                   child: Text(
-                    'Accept & Pay',
-                    style: AppTypography.sans(fontSize: 12, fontWeight: FontWeight.bold),
+                    'Accept Quote',
+                    style: AppTypography.sans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
-                ),
-              ] else if (req.status == CustomRequestStatus.inProgress) ...[
-                OutlinedButton(
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Connecting to ${req.makerName}...'),
-                        backgroundColor: AppColors.primary,
+                )
+              else if (widget.isVendorView &&
+                  req.status == CustomRequestStatus.reviewing)
+                Row(
+                  children: [
+                    OutlinedButton(
+                      onPressed: _isUpdating
+                          ? null
+                          : () => _updateStatus(
+                                req,
+                                CustomRequestStatus.declined,
+                              ),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        minimumSize: Size.zero,
                       ),
-                    );
-                  },
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      child: const Text('Decline'),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: _isUpdating ? null : () => _sendQuoteDialog(req),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        minimumSize: Size.zero,
+                      ),
+                      child: const Text('Send Quote'),
+                    ),
+                  ],
+                )
+              else if (widget.isVendorView &&
+                  req.status == CustomRequestStatus.inProgress)
+                ElevatedButton(
+                  onPressed: _isUpdating
+                      ? null
+                      : () => _updateStatus(req, CustomRequestStatus.completed),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.sage,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
                     minimumSize: Size.zero,
-                    side: const BorderSide(color: AppColors.border),
                   ),
-                  child: Text('Chat with Maker', style: AppTypography.sans(fontSize: 12)),
+                  child: const Text('Mark Completed'),
                 ),
-              ],
             ],
           ),
         ],
@@ -312,3 +564,77 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
   }
 }
 
+class _QuotePriceDialog extends StatefulWidget {
+  final String estimatedBudget;
+
+  const _QuotePriceDialog({required this.estimatedBudget});
+
+  @override
+  State<_QuotePriceDialog> createState() => _QuotePriceDialogState();
+}
+
+class _QuotePriceDialogState extends State<_QuotePriceDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.surface,
+      title: Text(
+        'Send Custom Quote',
+        style: AppTypography.serif(
+          fontSize: 18,
+          fontWeight: FontWeight.bold,
+          color: AppColors.textPrimary,
+        ),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Customer Budget: ${widget.estimatedBudget}',
+              style: AppTypography.sans(
+                fontSize: 12,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _controller,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Quote Price (PKR)',
+                hintText: 'e.g. 3200',
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            final amount = int.tryParse(
+              _controller.text.replaceAll(RegExp(r'[^0-9]'), ''),
+            );
+            if (amount != null && amount > 0) {
+              Navigator.pop(context, amount);
+            }
+          },
+          child: const Text('Send Quote'),
+        ),
+      ],
+    );
+  }
+}

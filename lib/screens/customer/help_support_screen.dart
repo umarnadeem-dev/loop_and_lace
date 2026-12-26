@@ -1,13 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../services/auth_service.dart';
+import '../../services/engagement_service.dart';
 import '../../theme/app_theme.dart';
 
 class HelpSupportScreen extends StatefulWidget {
+  final String? uid;
+  final String? userEmail;
   final VoidCallback onBack;
+  final EngagementService? engagementService;
 
   const HelpSupportScreen({
     super.key,
+    this.uid,
+    this.userEmail,
     required this.onBack,
+    this.engagementService,
   });
 
   @override
@@ -17,6 +26,16 @@ class HelpSupportScreen extends StatefulWidget {
 class _HelpSupportScreenState extends State<HelpSupportScreen> {
   final TextEditingController _searchController = TextEditingController();
   final TextEditingController _ticketController = TextEditingController();
+  bool _isSending = false;
+
+  EngagementService get _service =>
+      widget.engagementService ?? EngagementService.instance;
+  String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
+      ? widget.uid!.trim()
+      : (AuthService.instance.currentUser?.uid ?? '');
+  String get _resolvedEmail => widget.userEmail?.trim().isNotEmpty == true
+      ? widget.userEmail!.trim()
+      : (AuthService.instance.currentUser?.email ?? '');
 
   final List<Map<String, dynamic>> _faqs = [
     {
@@ -132,9 +151,14 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
                     title: 'WhatsApp',
                     subtitle: '+92 300 8472910',
                     onTap: () {
+                      Clipboard.setData(
+                        const ClipboardData(text: '+92 300 8472910'),
+                      );
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
-                          content: Text('Opening WhatsApp Support chat...'),
+                          content: Text(
+                            'WhatsApp number copied: +92 300 8472910',
+                          ),
                           backgroundColor: AppColors.sage,
                         ),
                       );
@@ -147,9 +171,12 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
                     title: 'Email Us',
                     subtitle: 'care@loopandlace.pk',
                     onTap: () {
+                      Clipboard.setData(
+                        const ClipboardData(text: 'care@loopandlace.pk'),
+                      );
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
-                          content: Text('Opening mail client to care@loopandlace.pk...'),
+                          content: Text('Email copied: care@loopandlace.pk'),
                           backgroundColor: AppColors.primary,
                         ),
                       );
@@ -254,24 +281,74 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
                       width: double.infinity,
                       height: 44,
                       child: ElevatedButton(
-                        onPressed: () {
-                          if (_ticketController.text.trim().isEmpty) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Support ticket received! We will reach out shortly. ✿'),
-                              backgroundColor: AppColors.sage,
-                            ),
-                          );
-                          _ticketController.clear();
-                        },
+                        onPressed: _isSending
+                            ? null
+                            : () async {
+                                final msg = _ticketController.text.trim();
+                                if (msg.length < 5) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Please describe your question (min 5 characters).',
+                                      ),
+                                      backgroundColor: AppColors.primary,
+                                    ),
+                                  );
+                                  return;
+                                }
+                                setState(() => _isSending = true);
+                                try {
+                                  await _service.submitSupportTicket(
+                                    uid: _resolvedUid,
+                                    email: _resolvedEmail,
+                                    message: msg,
+                                  );
+                                  if (!context.mounted) return;
+                                  _ticketController.clear();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Support ticket saved! We will reach out shortly. ✿',
+                                      ),
+                                      backgroundColor: AppColors.sage,
+                                    ),
+                                  );
+                                } on EngagementException catch (e) {
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(e.message),
+                                      backgroundColor: const Color(0xFFD32F2F),
+                                    ),
+                                  );
+                                } finally {
+                                  if (mounted) {
+                                    setState(() => _isSending = false);
+                                  }
+                                }
+                              },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.primary,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
                         ),
-                        child: Text(
-                          'Send Message',
-                          style: AppTypography.sans(fontSize: 13, fontWeight: FontWeight.bold),
-                        ),
+                        child: _isSending
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Text(
+                                'Send Message',
+                                style: AppTypography.sans(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
                       ),
                     ),
                   ],

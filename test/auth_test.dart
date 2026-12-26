@@ -3,9 +3,13 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:loop_and_lace/main.dart';
 import 'package:loop_and_lace/services/auth_service.dart';
+import 'package:loop_and_lace/services/user_profile_service.dart';
 import 'package:loop_and_lace/utils/auth_validators.dart';
+
+import 'user_profile_test.dart';
 
 class FakeUser extends Fake implements User {
   FakeUser({
@@ -23,6 +27,9 @@ class FakeUser extends Fake implements User {
 
   @override
   String? displayName;
+
+  @override
+  String? get photoURL => null;
 
   final void Function()? onUpdated;
 
@@ -143,7 +150,26 @@ class FakeFirebaseAuth extends Fake implements FirebaseAuth {
     _currentUser = null;
     _controller.add(null);
   }
+
+  @override
+  Future<UserCredential> signInWithCredential(AuthCredential credential) async {
+    if (nextException != null) {
+      final err = nextException!;
+      nextException = null;
+      throw err;
+    }
+    _currentUser = FakeUser(
+      uid: 'google-uid-1',
+      email: 'google.user@example.com',
+      displayName: 'Ayesha Google',
+      onUpdated: () => _controller.add(_currentUser),
+    );
+    _controller.add(_currentUser);
+    return FakeUserCredential(_currentUser);
+  }
 }
+
+class FakeAuthCredential extends Fake implements AuthCredential {}
 
 void main() {
   group('AuthValidators', () {
@@ -239,6 +265,54 @@ void main() {
       await authService.sendPasswordResetEmail(email: 'maker@example.com');
       expect(fakeAuth.resetEmailsSent, ['maker@example.com']);
     });
+
+    test('signInWithGoogle handles success, cancellation, and mapped errors',
+        () async {
+      final fakeAuth = FakeFirebaseAuth();
+      var googleSignedOut = false;
+
+      // Cancellation returns null
+      final cancelService = AuthService(
+        firebaseAuth: fakeAuth,
+        googleCredentialFetcher: () async => null,
+      );
+      expect(await cancelService.signInWithGoogle(), isNull);
+      expect(cancelService.currentUser, isNull);
+
+      // GoogleSignInException maps cleanly
+      final configErrService = AuthService(
+        firebaseAuth: fakeAuth,
+        googleCredentialFetcher: () async => throw const GoogleSignInException(
+          code: GoogleSignInExceptionCode.clientConfigurationError,
+        ),
+      );
+      await expectLater(
+        configErrService.signInWithGoogle(),
+        throwsA(
+          isA<AuthException>().having(
+            (e) => e.code,
+            'code',
+            'clientConfigurationError',
+          ),
+        ),
+      );
+
+      // Successful Google sign-in + signOut hook
+      final authService = AuthService(
+        firebaseAuth: fakeAuth,
+        googleCredentialFetcher: () async => FakeAuthCredential(),
+        googleSignOutHandler: () async {
+          googleSignedOut = true;
+        },
+      );
+      final cred = await authService.signInWithGoogle();
+      expect(cred?.user?.displayName, 'Ayesha Google');
+      expect(authService.currentUser?.email, 'google.user@example.com');
+
+      await authService.signOut();
+      expect(googleSignedOut, isTrue);
+      expect(authService.currentUser, isNull);
+    });
   });
 
   group('End-to-end Authentication UI Flow', () {
@@ -247,8 +321,16 @@ void main() {
         (WidgetTester tester) async {
       final fakeAuth = FakeFirebaseAuth();
       final authService = AuthService(firebaseAuth: fakeAuth);
+      final store = InMemoryUserProfileStore();
+      final profileService =
+          UserProfileService(store: store, useServerTimestamps: false);
 
-      await tester.pumpWidget(LoopAndLaceApp(authService: authService));
+      await tester.pumpWidget(
+        LoopAndLaceApp(
+          authService: authService,
+          userProfileService: profileService,
+        ),
+      );
       await tester.pumpAndSettle();
 
       // Navigate from Welcome -> Sign Up
@@ -315,8 +397,17 @@ void main() {
           displayName: 'Arbab Jabeen',
         );
       final authService = AuthService(firebaseAuth: fakeAuth);
+      final profileService = UserProfileService(
+        store: InMemoryUserProfileStore(),
+        useServerTimestamps: false,
+      );
 
-      await tester.pumpWidget(LoopAndLaceApp(authService: authService));
+      await tester.pumpWidget(
+        LoopAndLaceApp(
+          authService: authService,
+          userProfileService: profileService,
+        ),
+      );
       await tester.pumpAndSettle();
 
       // Welcome -> Login
@@ -359,6 +450,75 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Hello, Arbab'), findsOneWidget);
+    });
+
+    testWidgets('Google Sign-In flow from LoginScreen and SignUpScreen',
+        (WidgetTester tester) async {
+      final fakeAuth = FakeFirebaseAuth();
+      final store = InMemoryUserProfileStore();
+      final profileService =
+          UserProfileService(store: store, useServerTimestamps: false);
+      var shouldCancel = true;
+
+      final authService = AuthService(
+        firebaseAuth: fakeAuth,
+        googleCredentialFetcher: () async {
+          if (shouldCancel) return null;
+          return FakeAuthCredential();
+        },
+      );
+
+      await tester.pumpWidget(
+        LoopAndLaceApp(
+          authService: authService,
+          userProfileService: profileService,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Welcome -> Login
+      await tester.tap(find.text('I already have an account'));
+      await tester.pumpAndSettle();
+
+      // Cancelled Google Sign-In stays on LoginScreen without error banner
+      final googleBtn = find.text('Continue with Google');
+      await tester.ensureVisible(googleBtn);
+      await tester.tap(googleBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('Welcome back'), findsOneWidget);
+
+      // Successful Google Sign-In navigates to Home showing user name
+      shouldCancel = false;
+      await tester.tap(googleBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('Hello, Ayesha'), findsOneWidget);
+
+      // Logout back to LoginScreen
+      await tester.tap(find.text('Me'));
+      await tester.pumpAndSettle();
+      final logoutItem = find.text('Logout');
+      await tester.ensureVisible(logoutItem);
+      await tester.tap(logoutItem);
+      await tester.pumpAndSettle();
+      expect(find.text('Welcome back'), findsOneWidget);
+
+      // Switch to SignUp, select Vendor role, and Continue with Google
+      await tester.tap(find.text('Sign up'));
+      await tester.pumpAndSettle();
+      final vendorOption = find.text('Vendor');
+      await tester.ensureVisible(vendorOption);
+      await tester.tap(vendorOption);
+      await tester.pumpAndSettle();
+
+      final signUpGoogleBtn = find.text('Continue with Google');
+      await tester.ensureVisible(signUpGoogleBtn);
+      await tester.tap(signUpGoogleBtn);
+      await tester.pumpAndSettle();
+
+      // Vendor signup creates a Pending application and keeps user in Customer shell until approved
+      expect(find.text('Hello, Ayesha'), findsOneWidget);
+      expect(store.users['google-uid-1']?['role'], 'customer');
+      expect(store.vendors['google-uid-1']?['status'], 'Pending');
     });
   });
 }

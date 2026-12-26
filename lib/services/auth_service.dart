@@ -1,7 +1,12 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
-/// User-friendly authentication exception mapped from Firebase errors.
+typedef GoogleCredentialFetcher = Future<AuthCredential?> Function();
+typedef GoogleSignOutHandler = Future<void> Function();
+
+/// User-friendly authentication exception mapped from Firebase or Google errors.
 class AuthException implements Exception {
   final String message;
   final String? code;
@@ -14,11 +19,20 @@ class AuthException implements Exception {
 
 /// Encapsulates all Firebase Authentication operations away from UI widgets.
 class AuthService {
-  AuthService({FirebaseAuth? firebaseAuth}) : _injectedAuth = firebaseAuth;
+  AuthService({
+    FirebaseAuth? firebaseAuth,
+    this.googleCredentialFetcher,
+    this.googleSignOutHandler,
+  }) : _injectedAuth = firebaseAuth;
 
   static final AuthService instance = AuthService();
 
   final FirebaseAuth? _injectedAuth;
+  @visibleForTesting
+  final GoogleCredentialFetcher? googleCredentialFetcher;
+  @visibleForTesting
+  final GoogleSignOutHandler? googleSignOutHandler;
+  Future<void>? _googleInitFuture;
 
   bool get isFirebaseConfigured =>
       _injectedAuth != null || Firebase.apps.isNotEmpty;
@@ -114,6 +128,80 @@ class AuthService {
     }
   }
 
+  /// Signs in with Google via Firebase Authentication.
+  /// Returns `null` if the user cancelled the Google sign-in prompt.
+  Future<UserCredential?> signInWithGoogle() async {
+    try {
+      if (googleCredentialFetcher != null) {
+        final credential = await googleCredentialFetcher!();
+        if (credential == null) return null;
+        return await _auth.signInWithCredential(credential);
+      }
+
+      if (kIsWeb) {
+        final provider = GoogleAuthProvider()..addScope('email');
+        return await _auth.signInWithPopup(provider);
+      }
+
+      final credential = await _fetchNativeGoogleCredential();
+      if (credential == null) {
+        return null;
+      }
+      return await _auth.signInWithCredential(credential);
+    } on AuthException {
+      rethrow;
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled) {
+        return null;
+      }
+      throw AuthException(mapGoogleSignInError(e), code: e.code.name);
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'popup-closed-by-user' ||
+          e.code == 'cancelled-popup-request') {
+        return null;
+      }
+      throw AuthException(mapFirebaseError(e), code: e.code);
+    } catch (_) {
+      throw const AuthException(
+        'Unable to sign in with Google right now. Please try again.',
+      );
+    }
+  }
+
+  Future<void> _ensureGoogleSignInInitialized() {
+    return _googleInitFuture ??= GoogleSignIn.instance.initialize();
+  }
+
+  Future<AuthCredential?> _fetchNativeGoogleCredential() async {
+    await _ensureGoogleSignInInitialized();
+    final googleSignIn = GoogleSignIn.instance;
+
+    if (!googleSignIn.supportsAuthenticate()) {
+      throw const AuthException(
+        'Google Sign-In is not supported on this platform yet. Please use Email & Password.',
+        code: 'unsupported-platform',
+      );
+    }
+
+    final account = await googleSignIn.authenticate();
+    final idToken = account.authentication.idToken;
+    final authz = await account.authorizationClient.authorizationForScopes(
+      const <String>['email'],
+    );
+
+    if (idToken == null && authz?.accessToken == null) {
+      throw const AuthException(
+        'Google Sign-In did not return valid authentication tokens.',
+        code: 'missing-google-tokens',
+      );
+    }
+
+    return GoogleAuthProvider.credential(
+      idToken: idToken,
+      accessToken: authz?.accessToken,
+    );
+  }
+
   Future<void> sendPasswordResetEmail({required String email}) async {
     try {
       await _auth.sendPasswordResetEmail(email: email.trim());
@@ -144,6 +232,11 @@ class AuthService {
   Future<void> signOut() async {
     if (!isFirebaseConfigured) return;
     try {
+      if (googleSignOutHandler != null) {
+        await googleSignOutHandler!();
+      } else if (!kIsWeb && _googleInitFuture != null) {
+        await GoogleSignIn.instance.signOut().catchError((_) {});
+      }
       await _auth.signOut();
     } on FirebaseAuthException catch (e) {
       throw AuthException(mapFirebaseError(e), code: e.code);
@@ -151,6 +244,27 @@ class AuthService {
       throw const AuthException(
         'Unable to log out right now. Please try again.',
       );
+    }
+  }
+
+  static String mapGoogleSignInError(GoogleSignInException e) {
+    switch (e.code) {
+      case GoogleSignInExceptionCode.canceled:
+        return 'Google sign-in was cancelled.';
+      case GoogleSignInExceptionCode.interrupted:
+        return 'Google sign-in was interrupted. Please try again.';
+      case GoogleSignInExceptionCode.clientConfigurationError:
+        return 'Google Sign-In is not configured for this app yet. Please verify your Firebase SHA-1 fingerprint and google-services.json.';
+      case GoogleSignInExceptionCode.providerConfigurationError:
+        return 'Google Sign-In is currently unavailable on this device.';
+      case GoogleSignInExceptionCode.uiUnavailable:
+        return 'Google Sign-In dialog could not be opened right now.';
+      case GoogleSignInExceptionCode.userMismatch:
+        return 'Selected Google account does not match the active session.';
+      case GoogleSignInExceptionCode.unknownError:
+        return e.description?.isNotEmpty == true
+            ? e.description!
+            : 'Google Sign-In failed. Please try again.';
     }
   }
 
@@ -168,10 +282,14 @@ class AuthService {
         return 'Invalid email or password. Please check your credentials and try again.';
       case 'email-already-in-use':
         return 'An account already exists with this email address.';
+      case 'account-exists-with-different-credential':
+        return 'An account already exists with this email using a different sign-in method.';
       case 'weak-password':
         return 'Please choose a stronger password (at least 6 characters).';
       case 'operation-not-allowed':
-        return 'Email/password sign-in is not enabled in Firebase Console.';
+        return 'This sign-in method is not enabled in Firebase Console.';
+      case 'popup-blocked':
+        return 'Sign-in popup was blocked by the browser. Please allow popups and try again.';
       case 'too-many-requests':
         return 'Too many attempts. Please wait a moment and try again.';
       case 'network-request-failed':

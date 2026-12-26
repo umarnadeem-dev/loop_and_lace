@@ -1,18 +1,21 @@
 import 'package:flutter/material.dart';
 
-import '../../theme/app_theme.dart';
-import '../../data/mock_data.dart';
 import '../../models/app_models.dart';
+import '../../models/catalog_models.dart';
+import '../../services/catalog_service.dart';
+import '../../theme/app_theme.dart';
 import '../../widgets/crochet_image.dart';
 
 class PatternLibraryScreen extends StatefulWidget {
   final Function(ProductItem) onPatternSelect;
   final VoidCallback onNotificationTap;
+  final CatalogService? catalogService;
 
   const PatternLibraryScreen({
     super.key,
     required this.onPatternSelect,
     required this.onNotificationTap,
+    this.catalogService,
   });
 
   @override
@@ -22,14 +25,27 @@ class PatternLibraryScreen extends StatefulWidget {
 class _PatternLibraryScreenState extends State<PatternLibraryScreen> {
   String _selectedDifficulty = 'All';
   final List<String> _difficulties = ['All', 'Beginner', 'Intermediate', 'Advanced'];
+  late Stream<List<CatalogListing>> _patternsStream;
+
+  CatalogService get _catalogService =>
+      widget.catalogService ?? CatalogService.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _patternsStream = _catalogService.watchListings(isPattern: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant PatternLibraryScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.catalogService != widget.catalogService) {
+      _patternsStream = _catalogService.watchListings(isPattern: true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final list = _selectedDifficulty == 'All'
-        ? MockData.patterns
-        : MockData.patterns
-            .where((p) => p.difficulty.toLowerCase() == _selectedDifficulty.toLowerCase())
-            .toList();
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -138,12 +154,67 @@ class _PatternLibraryScreenState extends State<PatternLibraryScreen> {
 
               // Patterns List
               Expanded(
-                child: ListView.separated(
-                  itemCount: list.length,
-                  separatorBuilder: (context, index) => const SizedBox(height: 14),
-                  itemBuilder: (context, index) {
-                    final item = list[index];
-                    return _buildPatternCard(item);
+                child: StreamBuilder<List<CatalogListing>>(
+                  stream: _patternsStream,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting &&
+                        !snapshot.hasData) {
+                      return const Center(
+                        child: CircularProgressIndicator(
+                          color: AppColors.primary,
+                        ),
+                      );
+                    }
+
+                    if (snapshot.hasError) {
+                      return Center(
+                        child: Text(
+                          'Unable to load patterns right now. Please try again.',
+                          textAlign: TextAlign.center,
+                          style: AppTypography.sans(
+                            fontSize: 13,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      );
+                    }
+
+                    final allPatterns = snapshot.data ?? const [];
+                    final filtered = _selectedDifficulty == 'All'
+                        ? allPatterns
+                        : allPatterns
+                            .where(
+                              (p) =>
+                                  p.difficulty.toLowerCase() ==
+                                  _selectedDifficulty.toLowerCase(),
+                            )
+                            .toList();
+
+                    if (filtered.isEmpty) {
+                      return Center(
+                        child: Text(
+                          allPatterns.isEmpty
+                              ? 'No crochet patterns available yet.'
+                              : 'No patterns match "$_selectedDifficulty".',
+                          textAlign: TextAlign.center,
+                          style: AppTypography.sans(
+                            fontSize: 13,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      );
+                    }
+
+                    return ListView.separated(
+                      itemCount: filtered.length,
+                      separatorBuilder: (context, index) =>
+                          const SizedBox(height: 14),
+                      itemBuilder: (context, index) {
+                        return _buildPatternCard(
+                          filtered[index].toProductItem(),
+                        );
+                      },
+                    );
                   },
                 ),
               ),

@@ -6,6 +6,8 @@ class CustomerProfileScreen extends StatelessWidget {
   final String userName;
   final String userBio;
   final String? userEmail;
+  final String? photoUrl;
+  final String vendorActionLabel;
   final VoidCallback onMyOrdersTap;
   final VoidCallback onSavedPatternsTap;
   final VoidCallback onWishlistTap;
@@ -22,6 +24,8 @@ class CustomerProfileScreen extends StatelessWidget {
     this.userName = 'Crafter',
     this.userBio = 'Crochet lover',
     this.userEmail,
+    this.photoUrl,
+    this.vendorActionLabel = 'Become a vendor',
     required this.onMyOrdersTap,
     required this.onSavedPatternsTap,
     required this.onWishlistTap,
@@ -56,16 +60,36 @@ class CustomerProfileScreen extends StatelessWidget {
                         color: AppColors.blush,
                         shape: BoxShape.circle,
                       ),
-                      child: Center(
-                        child: Text(
-                          userName.isNotEmpty ? userName[0].toUpperCase() : 'A',
-                          style: AppTypography.serif(
-                            fontSize: 34,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.primary,
-                          ),
-                        ),
-                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: photoUrl != null && photoUrl!.isNotEmpty
+                          ? Image.network(
+                              photoUrl!,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => Center(
+                                child: Text(
+                                  userName.isNotEmpty
+                                      ? userName[0].toUpperCase()
+                                      : 'A',
+                                  style: AppTypography.serif(
+                                    fontSize: 34,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.primary,
+                                  ),
+                                ),
+                              ),
+                            )
+                          : Center(
+                              child: Text(
+                                userName.isNotEmpty
+                                    ? userName[0].toUpperCase()
+                                    : 'A',
+                                style: AppTypography.serif(
+                                  fontSize: 34,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                            ),
                     ),
                     Positioned(
                       bottom: 0,
@@ -165,7 +189,7 @@ class CustomerProfileScreen extends StatelessWidget {
                     ),
                     _buildDivider(),
                     _buildMenuItem(
-                      title: 'Become a vendor',
+                      title: vendorActionLabel,
                       isHighlight: true,
                       onTap: onBecomeVendorTap,
                     ),

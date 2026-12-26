@@ -1,23 +1,35 @@
 import 'package:flutter/material.dart';
 
-import '../../theme/app_theme.dart';
 import '../../models/app_models.dart';
+import '../../services/auth_service.dart';
+import '../../services/engagement_service.dart';
+import '../../theme/app_theme.dart';
 import '../../widgets/crochet_image.dart';
 
 class WriteReviewScreen extends StatefulWidget {
+  final String? uid;
+  final String? customerName;
+  final String productId;
+  final String vendorId;
   final String productTitle;
   final String makerName;
   final String imagePath;
   final VoidCallback onBack;
-  final Function(ReviewItem) onReviewSubmitted;
+  final Function(ReviewItem)? onReviewSubmitted;
+  final EngagementService? engagementService;
 
   const WriteReviewScreen({
     super.key,
+    this.uid,
+    this.customerName,
+    this.productId = '',
+    this.vendorId = '',
     required this.productTitle,
     required this.makerName,
     required this.imagePath,
     required this.onBack,
-    required this.onReviewSubmitted,
+    this.onReviewSubmitted,
+    this.engagementService,
   });
 
   @override
@@ -29,7 +41,7 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
   final TextEditingController _commentController = TextEditingController();
   final Set<String> _selectedTags = {'Neat Stitches', 'Soft & Combed Yarn'};
   bool _isPublic = true;
-  bool _hasPhotoAttached = false;
+  bool _isSubmitting = false;
 
   final List<String> _ratingLabels = [
     'Poor quality',
@@ -49,13 +61,22 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
     'Heirloom Quality',
   ];
 
+  EngagementService get _service =>
+      widget.engagementService ?? EngagementService.instance;
+  String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
+      ? widget.uid!.trim()
+      : (AuthService.instance.currentUser?.uid ?? '');
+  String get _resolvedName => widget.customerName?.trim().isNotEmpty == true
+      ? widget.customerName!.trim()
+      : AuthService.displayNameOrEmail(AuthService.instance.currentUser);
+
   @override
   void dispose() {
     _commentController.dispose();
     super.dispose();
   }
 
-  void _submitReview() {
+  Future<void> _submitReview() async {
     final comment = _commentController.text.trim();
     if (comment.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -67,24 +88,58 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
       return;
     }
 
-    final newReview = ReviewItem(
-      id: 'rev_${DateTime.now().millisecondsSinceEpoch}',
-      userName: _isPublic ? 'Arbab Jabeen' : 'Anonymous Buyer',
-      rating: _rating.toDouble(),
-      dateText: 'Just now',
-      comment: comment,
-      tags: _selectedTags.toList(),
-      productTitle: widget.productTitle,
-    );
+    setState(() => _isSubmitting = true);
+    try {
+      final reviewId = await _service.submitReview(
+        productId: widget.productId,
+        productTitle: widget.productTitle,
+        vendorId: widget.vendorId,
+        makerName: widget.makerName,
+        customerId: _resolvedUid,
+        userName: _resolvedName,
+        rating: _rating.toDouble(),
+        comment: comment,
+        tags: _selectedTags.toList(),
+        isPublic: _isPublic,
+      );
 
-    widget.onReviewSubmitted(newReview);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Thank you! Your handmade review has been published. ✿'),
-        backgroundColor: AppColors.sage,
-      ),
-    );
-    widget.onBack();
+      if (!mounted) return;
+      final newReview = ReviewItem(
+        id: reviewId,
+        userName: _isPublic ? _resolvedName : 'Anonymous Buyer',
+        rating: _rating.toDouble(),
+        dateText: 'Just now',
+        comment: comment,
+        tags: _selectedTags.toList(),
+        productTitle: widget.productTitle,
+      );
+      widget.onReviewSubmitted?.call(newReview);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Thank you! Your handmade review has been published. ✿'),
+          backgroundColor: AppColors.sage,
+        ),
+      );
+      widget.onBack();
+    } on EngagementException catch (e) {
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: const Color(0xFFD32F2F),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to publish review right now.'),
+          backgroundColor: Color(0xFFD32F2F),
+        ),
+      );
+    }
   }
 
   @override
@@ -95,8 +150,12 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
         backgroundColor: AppColors.background,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new, size: 18, color: AppColors.textPrimary),
-          onPressed: widget.onBack,
+          icon: const Icon(
+            Icons.arrow_back_ios_new,
+            size: 18,
+            color: AppColors.textPrimary,
+          ),
+          onPressed: _isSubmitting ? null : widget.onBack,
         ),
         title: Text(
           'Rate & Review',
@@ -114,7 +173,6 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              // Product Preview Banner
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),
@@ -125,13 +183,11 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                 ),
                 child: Row(
                   children: [
-                    ClipRRect(
+                    CrochetImage(
+                      imagePath: widget.imagePath,
+                      width: 54,
+                      height: 54,
                       borderRadius: BorderRadius.circular(10),
-                      child: CrochetImage(
-                        imagePath: widget.imagePath,
-                        width: 54,
-                        height: 54,
-                      ),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -160,8 +216,6 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                 ),
               ),
               const SizedBox(height: 24),
-
-              // Star Rating
               Text(
                 'How was your piece?',
                 style: AppTypography.serif(
@@ -181,13 +235,16 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     icon: Icon(
                       isFilled ? Icons.star_rounded : Icons.star_outline_rounded,
-                      color: isFilled ? const Color(0xFFE6A122) : AppColors.border,
+                      color:
+                          isFilled ? const Color(0xFFE6A122) : AppColors.border,
                     ),
-                    onPressed: () {
-                      setState(() {
-                        _rating = starIndex;
-                      });
-                    },
+                    onPressed: _isSubmitting
+                        ? null
+                        : () {
+                            setState(() {
+                              _rating = starIndex;
+                            });
+                          },
                   );
                 }),
               ),
@@ -201,8 +258,6 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                 ),
               ),
               const SizedBox(height: 24),
-
-              // Highlight Tags
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
@@ -223,19 +278,24 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                   return FilterChip(
                     label: Text(tag),
                     selected: isSelected,
-                    onSelected: (selected) {
-                      setState(() {
-                        if (selected) {
-                          _selectedTags.add(tag);
-                        } else {
-                          _selectedTags.remove(tag);
-                        }
-                      });
-                    },
+                    onSelected: _isSubmitting
+                        ? null
+                        : (selected) {
+                            setState(() {
+                              if (selected) {
+                                _selectedTags.add(tag);
+                              } else {
+                                _selectedTags.remove(tag);
+                              }
+                            });
+                          },
                     labelStyle: AppTypography.sans(
                       fontSize: 12,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                      color: isSelected ? AppColors.primaryDark : AppColors.textSecondary,
+                      fontWeight:
+                          isSelected ? FontWeight.bold : FontWeight.normal,
+                      color: isSelected
+                          ? AppColors.primaryDark
+                          : AppColors.textSecondary,
                     ),
                     backgroundColor: AppColors.surface,
                     selectedColor: AppColors.blush,
@@ -243,15 +303,15 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(16),
                       side: BorderSide(
-                        color: isSelected ? AppColors.primary : AppColors.borderLight,
+                        color: isSelected
+                            ? AppColors.primary
+                            : AppColors.borderLight,
                       ),
                     ),
                   );
                 }).toList(),
               ),
               const SizedBox(height: 24),
-
-              // Comment Input
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
@@ -266,10 +326,15 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
               const SizedBox(height: 10),
               TextField(
                 controller: _commentController,
+                enabled: !_isSubmitting,
                 maxLines: 4,
                 decoration: InputDecoration(
-                  hintText: 'Share your thoughts on the softness, stitches, colors, or message to the artisan...',
-                  hintStyle: AppTypography.sans(fontSize: 12, color: AppColors.textMuted),
+                  hintText:
+                      'Share your thoughts on the softness, stitches, colors, or message to the artisan...',
+                  hintStyle: AppTypography.sans(
+                    fontSize: 12,
+                    color: AppColors.textMuted,
+                  ),
                   filled: true,
                   fillColor: AppColors.surface,
                   border: OutlineInputBorder(
@@ -282,56 +347,7 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                   ),
                 ),
               ),
-              const SizedBox(height: 18),
-
-              // Upload photo tile
-              GestureDetector(
-                onTap: () {
-                  setState(() {
-                    _hasPhotoAttached = !_hasPhotoAttached;
-                  });
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(_hasPhotoAttached ? 'Photo attached!' : 'Photo removed'),
-                      duration: const Duration(seconds: 1),
-                    ),
-                  );
-                },
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-                  decoration: BoxDecoration(
-                    color: _hasPhotoAttached ? AppColors.sageLight : AppColors.surface,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: _hasPhotoAttached ? AppColors.sage : AppColors.border,
-                      style: BorderStyle.solid,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        _hasPhotoAttached ? Icons.check_circle_outline : Icons.camera_alt_outlined,
-                        size: 20,
-                        color: _hasPhotoAttached ? AppColors.sageDark : AppColors.textSecondary,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        _hasPhotoAttached ? 'Customer photo attached (1 photo)' : 'Add photo of your finished item',
-                        style: AppTypography.sans(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: _hasPhotoAttached ? AppColors.sageDark : AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
               const SizedBox(height: 16),
-
-              // Public / Anonymous Switch
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -347,7 +363,7 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                         ),
                       ),
                       Text(
-                        'Display name as "Arbab Jabeen"',
+                        'Display name as "$_resolvedName"',
                         style: AppTypography.sans(
                           fontSize: 11,
                           color: AppColors.textMuted,
@@ -358,36 +374,42 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                   Switch(
                     value: _isPublic,
                     activeThumbColor: AppColors.primary,
-                    onChanged: (val) {
-                      setState(() {
-                        _isPublic = val;
-                      });
-                    },
+                    onChanged: _isSubmitting
+                        ? null
+                        : (val) => setState(() => _isPublic = val),
                   ),
                 ],
               ),
               const SizedBox(height: 24),
-
-              // Submit Button
               SizedBox(
                 width: double.infinity,
                 height: 52,
                 child: ElevatedButton(
-                  onPressed: _submitReview,
+                  onPressed: _isSubmitting ? null : _submitReview,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(16),
                     ),
                   ),
-                  child: Text(
-                    'Submit Review',
-                    style: AppTypography.sans(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                    ),
-                  ),
+                  child: _isSubmitting
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            valueColor:
+                                AlwaysStoppedAnimation<Color>(Colors.white),
+                          ),
+                        )
+                      : Text(
+                          'Submit Review',
+                          style: AppTypography.sans(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
                 ),
               ),
               const SizedBox(height: 20),
@@ -398,4 +420,3 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
     );
   }
 }
-

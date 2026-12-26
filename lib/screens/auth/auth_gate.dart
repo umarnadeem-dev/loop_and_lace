@@ -1,7 +1,9 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+import '../../models/user_profile.dart';
 import '../../services/auth_service.dart';
+import '../../services/user_profile_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/screen_catalog.dart';
 import 'login_screen.dart';
@@ -11,19 +13,21 @@ import 'welcome_screen.dart';
 typedef AuthenticatedShellBuilder = Widget Function(
   BuildContext context,
   User user,
-  AppRole role,
+  UserProfile profile,
   VoidCallback onSignedOut,
 );
 
-/// Listens to Firebase Auth session state and routes users automatically
-/// between the authenticated app and the onboarding/login flow.
+/// Listens to Firebase Auth session state and Firestore `users/{uid}` profile
+/// to route users automatically with their persisted role.
 class AuthGate extends StatefulWidget {
   final AuthService? authService;
+  final UserProfileService? userProfileService;
   final AuthenticatedShellBuilder authenticatedBuilder;
 
   const AuthGate({
     super.key,
     this.authService,
+    this.userProfileService,
     required this.authenticatedBuilder,
   });
 
@@ -33,14 +37,14 @@ class AuthGate extends StatefulWidget {
 
 class _AuthGateState extends State<AuthGate> {
   bool _showLoginAfterLogout = false;
-  AppRole _activeRole = AppRole.customer;
 
   AuthService get _authService => widget.authService ?? AuthService.instance;
+  UserProfileService get _userProfileService =>
+      widget.userProfileService ?? UserProfileService.instance;
 
-  void _handleAuthenticated(BuildContext context, AppRole role) {
+  void _handleAuthenticated(BuildContext context, AppRole _) {
     if (!mounted) return;
     setState(() {
-      _activeRole = role;
       _showLoginAfterLogout = false;
     });
     Navigator.of(context).popUntil((route) => route.isFirst);
@@ -49,7 +53,6 @@ class _AuthGateState extends State<AuthGate> {
   void _handleSignedOut() {
     if (!mounted) return;
     setState(() {
-      _activeRole = AppRole.customer;
       _showLoginAfterLogout = true;
     });
   }
@@ -58,24 +61,44 @@ class _AuthGateState extends State<AuthGate> {
   Widget build(BuildContext context) {
     return StreamBuilder<User?>(
       stream: _authService.userChanges,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+      builder: (context, authSnapshot) {
+        if (authSnapshot.connectionState == ConnectionState.waiting) {
           return const _AuthLoadingScreen();
         }
 
-        final user = snapshot.data;
+        final user = authSnapshot.data;
         if (user != null) {
-          return widget.authenticatedBuilder(
-            context,
-            user,
-            _activeRole,
-            _handleSignedOut,
+          return StreamBuilder<UserProfile>(
+            stream: _userProfileService.watchUserProfile(user),
+            builder: (context, profileSnapshot) {
+              if (profileSnapshot.connectionState == ConnectionState.waiting &&
+                  !profileSnapshot.hasData) {
+                return const _AuthLoadingScreen();
+              }
+
+              final profile = profileSnapshot.data ??
+                  UserProfile(
+                    uid: user.uid,
+                    name: user.displayName?.trim() ?? '',
+                    email: user.email?.trim() ?? '',
+                    photoUrl: user.photoURL,
+                    role: AppRole.customer,
+                  );
+
+              return widget.authenticatedBuilder(
+                context,
+                user,
+                profile,
+                _handleSignedOut,
+              );
+            },
           );
         }
 
         if (_showLoginAfterLogout) {
           return LoginScreen(
             authService: _authService,
+            userProfileService: _userProfileService,
             onLoginSuccess: () =>
                 _handleAuthenticated(context, AppRole.customer),
             onSwitchToSignUp: () {
@@ -84,6 +107,7 @@ class _AuthGateState extends State<AuthGate> {
                 MaterialPageRoute(
                   builder: (ctx) => SignUpScreen(
                     authService: _authService,
+                    userProfileService: _userProfileService,
                     onSignUpSuccess: (role) => _handleAuthenticated(ctx, role),
                     onSwitchToLogin: () => Navigator.pop(ctx),
                     onBack: () => Navigator.pop(ctx),
@@ -99,6 +123,7 @@ class _AuthGateState extends State<AuthGate> {
 
         return AuthFlowWrapper(
           authService: _authService,
+          userProfileService: _userProfileService,
           onAuthenticated: (role) => _handleAuthenticated(context, role),
         );
       },
@@ -140,15 +165,19 @@ class _AuthLoadingScreen extends StatelessWidget {
 /// Coordinates Welcome -> Login <-> SignUp navigation without duplicate route code.
 class AuthFlowWrapper extends StatelessWidget {
   final AuthService? authService;
+  final UserProfileService? userProfileService;
   final Function(AppRole role)? onAuthenticated;
 
   const AuthFlowWrapper({
     super.key,
     this.authService,
+    this.userProfileService,
     this.onAuthenticated,
   });
 
   AuthService get _resolvedAuthService => authService ?? AuthService.instance;
+  UserProfileService get _resolvedProfileService =>
+      userProfileService ?? UserProfileService.instance;
 
   void _finishAuth(BuildContext context, AppRole role) {
     if (onAuthenticated != null) {
@@ -162,6 +191,7 @@ class AuthFlowWrapper extends StatelessWidget {
     final route = MaterialPageRoute(
       builder: (ctx) => LoginScreen(
         authService: _resolvedAuthService,
+        userProfileService: _resolvedProfileService,
         onLoginSuccess: () => _finishAuth(ctx, AppRole.customer),
         onSwitchToSignUp: () => _openSignUp(ctx, replace: true),
         onBack: () => Navigator.pop(ctx),
@@ -178,6 +208,7 @@ class AuthFlowWrapper extends StatelessWidget {
     final route = MaterialPageRoute(
       builder: (ctx) => SignUpScreen(
         authService: _resolvedAuthService,
+        userProfileService: _resolvedProfileService,
         onSignUpSuccess: (role) => _finishAuth(ctx, role),
         onSwitchToLogin: () => _openLogin(ctx, replace: true),
         onBack: () => Navigator.pop(ctx),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../theme/app_theme.dart';
@@ -7,15 +9,26 @@ class EditProfileScreen extends StatefulWidget {
   final String initialBio;
   final String initialCity;
   final String initialPhone;
+  final String initialSkillLevel;
+  final String initialFavoriteCategory;
   final VoidCallback onBack;
-  final Function(String name, String bio, String city, String phone) onSave;
+  final FutureOr<void> Function(
+    String name,
+    String bio,
+    String city,
+    String phone,
+    String skillLevel,
+    String favoriteCategory,
+  ) onSave;
 
   const EditProfileScreen({
     super.key,
-    this.initialName = 'Arbab Jabeen',
-    this.initialBio = 'Crochet lover & amigurumi enthusiast',
+    this.initialName = '',
+    this.initialBio = 'Crochet lover',
     this.initialCity = 'Lahore',
-    this.initialPhone = '+92 300 4567890',
+    this.initialPhone = '',
+    this.initialSkillLevel = 'Beginner',
+    this.initialFavoriteCategory = 'Amigurumi',
     required this.onBack,
     required this.onSave,
   });
@@ -29,8 +42,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late TextEditingController _bioController;
   late TextEditingController _phoneController;
   late String _selectedCity;
-  String _skillLevel = 'Beginner';
-  String _favCategory = 'Amigurumi';
+  late String _skillLevel;
+  late String _favCategory;
+  bool _isSaving = false;
 
   final List<String> _cities = [
     'Lahore',
@@ -51,7 +65,15 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _nameController = TextEditingController(text: widget.initialName);
     _bioController = TextEditingController(text: widget.initialBio);
     _phoneController = TextEditingController(text: widget.initialPhone);
-    _selectedCity = widget.initialCity;
+    _selectedCity = _cities.contains(widget.initialCity)
+        ? widget.initialCity
+        : _cities.first;
+    _skillLevel = _skills.contains(widget.initialSkillLevel)
+        ? widget.initialSkillLevel
+        : _skills.first;
+    _favCategory = _categories.contains(widget.initialFavoriteCategory)
+        ? widget.initialFavoriteCategory
+        : _categories.first;
   }
 
   @override
@@ -260,31 +282,75 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 width: double.infinity,
                 height: 50,
                 child: ElevatedButton(
-                  onPressed: () {
-                    widget.onSave(
-                      _nameController.text.trim(),
-                      _bioController.text.trim(),
-                      _selectedCity,
-                      _phoneController.text.trim(),
-                    );
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Profile updated successfully! ✿'),
-                        backgroundColor: AppColors.primary,
-                      ),
-                    );
-                    widget.onBack();
-                  },
+                  onPressed: _isSaving
+                      ? null
+                      : () async {
+                          final trimmedName = _nameController.text.trim();
+                          if (trimmedName.isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Please enter your full name.'),
+                                backgroundColor: Color(0xFFD32F2F),
+                              ),
+                            );
+                            return;
+                          }
+                          setState(() => _isSaving = true);
+                          try {
+                            await widget.onSave(
+                              trimmedName,
+                              _bioController.text.trim(),
+                              _selectedCity,
+                              _phoneController.text.trim(),
+                              _skillLevel,
+                              _favCategory,
+                            );
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Profile updated successfully! ✿'),
+                                backgroundColor: AppColors.primary,
+                              ),
+                            );
+                            widget.onBack();
+                          } catch (e) {
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(e.toString()),
+                                backgroundColor: const Color(0xFFD32F2F),
+                              ),
+                            );
+                          } finally {
+                            if (mounted) {
+                              setState(() => _isSaving = false);
+                            }
+                          }
+                        },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(16),
                     ),
                   ),
-                  child: Text(
-                    'Save Changes',
-                    style: AppTypography.sans(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white),
-                  ),
+                  child: _isSaving
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            valueColor:
+                                AlwaysStoppedAnimation<Color>(Colors.white),
+                          ),
+                        )
+                      : Text(
+                          'Save Changes',
+                          style: AppTypography.sans(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
                 ),
               ),
               const SizedBox(height: 16),

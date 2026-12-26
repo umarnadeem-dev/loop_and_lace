@@ -1,18 +1,26 @@
 import 'package:flutter/material.dart';
 
+import '../../models/catalog_models.dart';
+import '../../services/auth_service.dart';
+import '../../services/catalog_service.dart';
 import '../../theme/app_theme.dart';
-import '../../data/mock_data.dart';
-import '../../models/app_models.dart';
 import '../../widgets/crochet_image.dart';
+import 'new_listing_screen.dart';
 
 class VendorListingsScreen extends StatefulWidget {
   final VoidCallback onBack;
   final VoidCallback onNewListingTap;
+  final String? vendorId;
+  final String? studioName;
+  final CatalogService? catalogService;
 
   const VendorListingsScreen({
     super.key,
     required this.onBack,
     required this.onNewListingTap,
+    this.vendorId,
+    this.studioName,
+    this.catalogService,
   });
 
   @override
@@ -22,156 +30,147 @@ class VendorListingsScreen extends StatefulWidget {
 class _VendorListingsScreenState extends State<VendorListingsScreen> {
   String _selectedTab = 'All';
   final List<String> _tabs = ['All', 'Physical Items', 'Digital Patterns'];
-  late List<ProductItem> _items;
+  late Stream<List<CatalogListing>> _listingsStream;
+  bool _isDeleting = false;
+
+  CatalogService get _catalogService =>
+      widget.catalogService ?? CatalogService.instance;
+
+  String get _resolvedVendorId => widget.vendorId?.trim().isNotEmpty == true
+      ? widget.vendorId!.trim()
+      : (AuthService.instance.currentUser?.uid ?? '');
+
+  String get _resolvedStudioName => widget.studioName?.trim().isNotEmpty == true
+      ? widget.studioName!.trim()
+      : 'My Studio';
 
   @override
   void initState() {
     super.initState();
-    // Combine vendor's products & patterns
-    _items = [
-      ...MockData.products,
-      ...MockData.patterns,
-    ];
+    _listingsStream =
+        _catalogService.watchListings(vendorId: _resolvedVendorId);
   }
 
-  void _showQuickEditModal(ProductItem item) {
-    final titleController = TextEditingController(text: item.title);
-    final priceController = TextEditingController(text: item.price.toString());
+  @override
+  void didUpdateWidget(covariant VendorListingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.vendorId != widget.vendorId ||
+        oldWidget.catalogService != widget.catalogService) {
+      _listingsStream =
+          _catalogService.watchListings(vendorId: _resolvedVendorId);
+    }
+  }
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+  void _openEditListing(CatalogListing item) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (ctx) => NewListingScreen(
+          vendorId: _resolvedVendorId,
+          studioName: _resolvedStudioName,
+          existingListing: item,
+          catalogService: _catalogService,
+          onBack: () => Navigator.pop(ctx),
+          onPublish: () => Navigator.pop(ctx),
+        ),
       ),
-      builder: (context) {
-        return Padding(
-          padding: EdgeInsets.only(
-            left: 20,
-            right: 20,
-            top: 20,
-            bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+    );
+  }
+
+  Future<void> _confirmAndDelete(CatalogListing item) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Quick Edit Listing',
-                    style: AppTypography.serif(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, size: 20),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-
-              Text(
-                'Listing Title',
-                style: AppTypography.sans(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.textSecondary),
-              ),
-              const SizedBox(height: 4),
-              TextField(
-                controller: titleController,
-                decoration: InputDecoration(
-                  filled: true,
-                  fillColor: AppColors.surfaceWarm,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.borderLight),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              Text(
-                'Price (PKR)',
-                style: AppTypography.sans(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.textSecondary),
-              ),
-              const SizedBox(height: 4),
-              TextField(
-                controller: priceController,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  filled: true,
-                  fillColor: AppColors.surfaceWarm,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.borderLight),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton(
-                  onPressed: () {
-                    final newPrice = int.tryParse(priceController.text.trim()) ?? item.price;
-                    setState(() {
-                      final idx = _items.indexOf(item);
-                      if (idx != -1) {
-                        _items[idx] = ProductItem(
-                          id: item.id,
-                          title: titleController.text.trim(),
-                          maker: item.maker,
-                          price: newPrice,
-                          rating: item.rating,
-                          reviewsCount: item.reviewsCount,
-                          imagePath: item.imagePath,
-                          category: item.category,
-                          hookSize: item.hookSize,
-                          yarnType: item.yarnType,
-                          difficulty: item.difficulty,
-                          isPattern: item.isPattern,
-                          isFavorite: item.isFavorite,
-                        );
-                      }
-                    });
-                    Navigator.pop(context);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Listing details updated!'),
-                        backgroundColor: AppColors.sage,
-                      ),
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
-                  child: const Text('Save Changes'),
-                ),
-              ),
-            ],
+          title: Text(
+            'Delete Listing',
+            style: AppTypography.serif(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: AppColors.textPrimary,
+            ),
           ),
+          content: Text(
+            'Are you sure you want to delete "${item.title}"? This will remove the listing and its pattern steps from the catalog.',
+            style: AppTypography.sans(
+              fontSize: 13,
+              color: AppColors.textSecondary,
+              height: 1.4,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(
+                'Cancel',
+                style: AppTypography.sans(
+                  color: AppColors.textSecondary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(
+                'Delete',
+                style: AppTypography.sans(
+                  color: const Color(0xFFD32F2F),
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
         );
       },
     );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isDeleting = true);
+    try {
+      await _catalogService.deleteListing(
+        vendorId: _resolvedVendorId,
+        listing: item,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Listing deleted successfully!'),
+          backgroundColor: AppColors.sage,
+        ),
+      );
+    } on CatalogException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: const Color(0xFFD32F2F),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isDeleting = false);
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final filteredItems = _items.where((i) {
-      if (_selectedTab == 'Physical Items') return !i.isPattern;
-      if (_selectedTab == 'Digital Patterns') return i.isPattern;
-      return true;
-    }).toList();
-
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
         backgroundColor: AppColors.background,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new, size: 18, color: AppColors.textPrimary),
+          icon: const Icon(
+            Icons.arrow_back_ios_new,
+            size: 18,
+            color: AppColors.textPrimary,
+          ),
           onPressed: widget.onBack,
         ),
         title: Text(
@@ -186,7 +185,7 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.add, color: AppColors.primary),
-            onPressed: widget.onNewListingTap,
+            onPressed: _isDeleting ? null : widget.onNewListingTap,
           ),
         ],
       ),
@@ -197,165 +196,313 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // Filter Chips
-              Row(
-                children: _tabs.map((tab) {
-                  final isSel = _selectedTab == tab;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8.0),
-                    child: ChoiceChip(
-                      label: Text(tab),
-                      selected: isSel,
-                      onSelected: (val) {
-                        if (val) setState(() => _selectedTab = tab);
-                      },
-                      backgroundColor: AppColors.surface,
-                      selectedColor: AppColors.primary,
-                      labelStyle: AppTypography.sans(
-                        fontSize: 12,
-                        fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
-                        color: isSel ? Colors.white : AppColors.textPrimary,
-                      ),
-                      showCheckmark: false,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        side: BorderSide(
-                          color: isSel ? AppColors.primary : AppColors.borderLight,
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: _tabs.map((tab) {
+                    final isSel = _selectedTab == tab;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8.0),
+                      child: ChoiceChip(
+                        label: Text(tab),
+                        selected: isSel,
+                        onSelected: (val) {
+                          if (val) setState(() => _selectedTab = tab);
+                        },
+                        backgroundColor: AppColors.surface,
+                        selectedColor: AppColors.primary,
+                        labelStyle: AppTypography.sans(
+                          fontSize: 12,
+                          fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
+                          color: isSel ? Colors.white : AppColors.textPrimary,
+                        ),
+                        showCheckmark: false,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          side: BorderSide(
+                            color: isSel
+                                ? AppColors.primary
+                                : AppColors.borderLight,
+                          ),
                         ),
                       ),
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 16),
-
-              // Listings Count & Quick Info
-              Text(
-                '${filteredItems.length} active items in Sage Studio catalog',
-                style: AppTypography.sans(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
+                    );
+                  }).toList(),
                 ),
               ),
               const SizedBox(height: 12),
 
-              // Listings ListView
+              if (_isDeleting) ...[
+                const LinearProgressIndicator(
+                  color: AppColors.primary,
+                  backgroundColor: AppColors.blush,
+                ),
+                const SizedBox(height: 10),
+              ],
+
               Expanded(
-                child: ListView.builder(
-                  itemCount: filteredItems.length,
-                  itemBuilder: (context, index) {
-                    final item = filteredItems[index];
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: AppColors.borderLight),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.02),
-                            blurRadius: 4,
-                            offset: const Offset(0, 2),
+                child: StreamBuilder<List<CatalogListing>>(
+                  stream: _listingsStream,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting &&
+                        !snapshot.hasData) {
+                      return const Center(
+                        child: CircularProgressIndicator(
+                          color: AppColors.primary,
+                        ),
+                      );
+                    }
+
+                    if (snapshot.hasError) {
+                      return Center(
+                        child: Text(
+                          'Unable to load your listings right now.',
+                          textAlign: TextAlign.center,
+                          style: AppTypography.sans(
+                            fontSize: 13,
+                            color: AppColors.textSecondary,
                           ),
-                        ],
-                      ),
-                      child: Row(
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: CrochetImage(
-                              imagePath: item.imagePath,
-                              width: 60,
-                              height: 60,
-                            ),
+                        ),
+                      );
+                    }
+
+                    final allItems = snapshot.data ?? const [];
+                    final filteredItems = allItems.where((i) {
+                      if (_selectedTab == 'Physical Items') return !i.isPattern;
+                      if (_selectedTab == 'Digital Patterns') {
+                        return i.isPattern;
+                      }
+                      return true;
+                    }).toList();
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${filteredItems.length} active items in $_resolvedStudioName catalog',
+                          style: AppTypography.sans(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
                           ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        item.title,
-                                        style: AppTypography.serif(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textPrimary,
-                                        ),
-                                      ),
-                                    ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: item.isPattern ? AppColors.blush : AppColors.sageLight,
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
-                                        item.isPattern ? 'Pattern' : 'Physical',
-                                        style: AppTypography.sans(
-                                          fontSize: 9,
-                                          fontWeight: FontWeight.bold,
-                                          color: item.isPattern ? AppColors.primary : AppColors.sageDark,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '${item.category} • Hook: ${item.hookSize}',
-                                  style: AppTypography.sans(
-                                    fontSize: 11,
-                                    color: AppColors.textMuted,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      item.price == 0 ? 'Free' : 'Rs ${item.price.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}',
-                                      style: AppTypography.sans(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppColors.primary,
-                                      ),
-                                    ),
-                                    Row(
+                        ),
+                        const SizedBox(height: 12),
+                        Expanded(
+                          child: filteredItems.isEmpty
+                              ? Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(24),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        const Icon(Icons.star, size: 12, color: Color(0xFFE6A122)),
-                                        const SizedBox(width: 2),
+                                        const Icon(
+                                          Icons.inventory_2_outlined,
+                                          size: 42,
+                                          color: AppColors.textMuted,
+                                        ),
+                                        const SizedBox(height: 10),
                                         Text(
-                                          '${item.rating} (${item.reviewsCount})',
-                                          style: AppTypography.sans(fontSize: 11, color: AppColors.textSecondary),
+                                          allItems.isEmpty
+                                              ? 'No listings published yet'
+                                              : 'No listings in "$_selectedTab"',
+                                          style: AppTypography.serif(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.textPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          'Tap "+ Create New Listing" below to publish your first product or crochet pattern.',
+                                          textAlign: TextAlign.center,
+                                          style: AppTypography.sans(
+                                            fontSize: 12,
+                                            color: AppColors.textSecondary,
+                                          ),
                                         ),
                                       ],
                                     ),
-                                  ],
+                                  ),
+                                )
+                              : ListView.builder(
+                                  itemCount: filteredItems.length,
+                                  itemBuilder: (context, index) {
+                                    final item = filteredItems[index];
+                                    return Container(
+                                      margin: const EdgeInsets.only(bottom: 12),
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.surface,
+                                        borderRadius: BorderRadius.circular(18),
+                                        border: Border.all(
+                                          color: AppColors.borderLight,
+                                        ),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black
+                                                .withValues(alpha: 0.02),
+                                            blurRadius: 4,
+                                            offset: const Offset(0, 2),
+                                          ),
+                                        ],
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          CrochetImage(
+                                            imagePath: item.imagePath,
+                                            width: 60,
+                                            height: 60,
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                          ),
+                                          const SizedBox(width: 14),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: Text(
+                                                        item.title,
+                                                        style: AppTypography
+                                                            .serif(
+                                                          fontSize: 14,
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                          color: AppColors
+                                                              .textPrimary,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    Container(
+                                                      padding: const EdgeInsets
+                                                          .symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 2,
+                                                      ),
+                                                      decoration: BoxDecoration(
+                                                        color: item.isPattern
+                                                            ? AppColors.blush
+                                                            : AppColors
+                                                                .sageLight,
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(6),
+                                                      ),
+                                                      child: Text(
+                                                        item.isPattern
+                                                            ? 'Pattern'
+                                                            : 'Physical',
+                                                        style:
+                                                            AppTypography.sans(
+                                                          fontSize: 9,
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                          color: item.isPattern
+                                                              ? AppColors
+                                                                  .primary
+                                                              : AppColors
+                                                                  .sageDark,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  '${item.category} • Hook: ${item.hookSize}',
+                                                  style: AppTypography.sans(
+                                                    fontSize: 11,
+                                                    color: AppColors.textMuted,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 4),
+                                                Row(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment
+                                                          .spaceBetween,
+                                                  children: [
+                                                    Text(
+                                                      item.price == 0
+                                                          ? 'Free'
+                                                          : 'Rs ${item.price.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}',
+                                                      style: AppTypography.sans(
+                                                        fontSize: 13,
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                        color:
+                                                            AppColors.primary,
+                                                      ),
+                                                    ),
+                                                    Row(
+                                                      children: [
+                                                        const Icon(
+                                                          Icons.star,
+                                                          size: 12,
+                                                          color: Color(
+                                                            0xFFE6A122,
+                                                          ),
+                                                        ),
+                                                        const SizedBox(width: 2),
+                                                        Text(
+                                                          '${item.rating} (${item.reviewsCount})',
+                                                          style: AppTypography
+                                                              .sans(
+                                                            fontSize: 11,
+                                                            color: AppColors
+                                                                .textSecondary,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ],
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          IconButton(
+                                            icon: const Icon(
+                                              Icons.edit_outlined,
+                                              size: 18,
+                                              color: AppColors.primary,
+                                            ),
+                                            tooltip: 'Edit',
+                                            onPressed: _isDeleting
+                                                ? null
+                                                : () => _openEditListing(item),
+                                          ),
+                                          IconButton(
+                                            icon: const Icon(
+                                              Icons.delete_outline,
+                                              size: 18,
+                                              color: Color(0xFFD32F2F),
+                                            ),
+                                            tooltip: 'Delete',
+                                            onPressed: _isDeleting
+                                                ? null
+                                                : () =>
+                                                    _confirmAndDelete(item),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
                                 ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          IconButton(
-                            icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.textMuted),
-                            onPressed: () => _showQuickEditModal(item),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     );
                   },
                 ),
               ),
 
-              // Bottom Button: Add New Listing
+              const SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,
                 height: 50,
                 child: ElevatedButton.icon(
-                  onPressed: widget.onNewListingTap,
+                  onPressed: _isDeleting ? null : widget.onNewListingTap,
                   icon: const Icon(Icons.add, size: 18),
                   label: const Text('+ Create New Listing'),
                   style: ElevatedButton.styleFrom(
@@ -374,4 +521,3 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
     );
   }
 }
-

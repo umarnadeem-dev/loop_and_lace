@@ -4,6 +4,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:loop_and_lace/main.dart';
 import 'package:loop_and_lace/services/auth_service.dart';
+import 'package:loop_and_lace/services/user_profile_service.dart';
+
+import 'user_profile_test.dart';
 
 class _TestUser extends Fake implements User {
   _TestUser({
@@ -20,6 +23,9 @@ class _TestUser extends Fake implements User {
 
   @override
   String? displayName;
+
+  @override
+  String? get photoURL => null;
 
   @override
   Future<void> updateDisplayName(String? value) async {
@@ -63,7 +69,16 @@ void main() {
   testWidgets('Shows Welcome screen when no user is signed in',
       (WidgetTester tester) async {
     final authService = AuthService(firebaseAuth: _TestFirebaseAuth());
-    await tester.pumpWidget(LoopAndLaceApp(authService: authService));
+    final profileService = UserProfileService(
+      store: InMemoryUserProfileStore(),
+      useServerTimestamps: false,
+    );
+    await tester.pumpWidget(
+      LoopAndLaceApp(
+        authService: authService,
+        userProfileService: profileService,
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('Loop & Lace'), findsOneWidget);
@@ -82,7 +97,16 @@ void main() {
         ),
       ),
     );
-    await tester.pumpWidget(LoopAndLaceApp(authService: authService));
+    final profileService = UserProfileService(
+      store: InMemoryUserProfileStore(),
+      useServerTimestamps: false,
+    );
+    await tester.pumpWidget(
+      LoopAndLaceApp(
+        authService: authService,
+        userProfileService: profileService,
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('Hello, Umar'), findsOneWidget);

@@ -1,19 +1,37 @@
 import 'package:flutter/material.dart';
 
+import '../../models/marketplace_models.dart';
 import '../../theme/app_theme.dart';
 
 class OrderConfirmationScreen extends StatelessWidget {
   final VoidCallback onTrackOrder;
   final VoidCallback onContinueShopping;
+  final OrderRecord? order;
 
   const OrderConfirmationScreen({
     super.key,
     required this.onTrackOrder,
     required this.onContinueShopping,
+    this.order,
   });
+
+  String _formatRs(int amount) {
+    return 'Rs ${amount.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}';
+  }
 
   @override
   Widget build(BuildContext context) {
+    final customerFirst = (order?.customerName.trim().isNotEmpty ?? false)
+        ? order!.customerName.trim().split(RegExp(r'\s+')).first
+        : 'Crafter';
+    final orderNum = order?.orderNumber ?? '#LNL-NEW';
+    final itemCount = order?.totalItemCount ?? 1;
+    final payment = order?.paymentMethod ?? 'Cash on Delivery';
+    final delivery = order?.shippingSpeed.contains('Express') == true
+        ? '1-2 business days'
+        : '3-5 business days';
+    final totalText = _formatRs(order?.totalAmount ?? 0);
+
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
@@ -23,7 +41,6 @@ class OrderConfirmationScreen extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               const Spacer(),
-              // Big Green Checkmark
               Container(
                 width: 72,
                 height: 72,
@@ -40,8 +57,6 @@ class OrderConfirmationScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 20),
-
-              // Title and Subtitle
               Text(
                 'Order placed!',
                 style: AppTypography.serif(
@@ -54,7 +69,7 @@ class OrderConfirmationScreen extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16.0),
                 child: Text(
-                  'Thank you, Arbab. Your order #1043 is confirmed and sent to the makers.',
+                  'Thank you, $customerFirst. Your order $orderNum is confirmed and sent to the makers.',
                   textAlign: TextAlign.center,
                   style: AppTypography.sans(
                     fontSize: 13,
@@ -64,8 +79,6 @@ class OrderConfirmationScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 28),
-
-              // Order Summary Card
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
@@ -82,22 +95,20 @@ class OrderConfirmationScreen extends StatelessWidget {
                 ),
                 child: Column(
                   children: [
-                    _buildSummaryRow('Items', '2'),
+                    _buildSummaryRow('Items', '$itemCount'),
                     const SizedBox(height: 12),
-                    _buildSummaryRow('Payment', 'Cash on Delivery'),
+                    _buildSummaryRow('Payment', payment),
                     const SizedBox(height: 12),
-                    _buildSummaryRow('Delivery', '3-5 working days'),
+                    _buildSummaryRow('Delivery', delivery),
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 12.0),
                       child: Divider(height: 1, color: AppColors.borderLight),
                     ),
-                    _buildSummaryRow('Total', 'Rs 9,150', isBold: true),
+                    _buildSummaryRow('Total', totalText, isBold: true),
                   ],
                 ),
               ),
               const Spacer(),
-
-              // Buttons
               SizedBox(
                 width: double.infinity,
                 height: 52,

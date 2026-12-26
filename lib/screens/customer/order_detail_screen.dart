@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-import '../../theme/app_theme.dart';
 import '../../models/app_models.dart';
+import '../../models/marketplace_models.dart';
+import '../../services/order_service.dart';
+import '../../theme/app_theme.dart';
 import '../../widgets/crochet_image.dart';
 
-class OrderDetailScreen extends StatelessWidget {
+class OrderDetailScreen extends StatefulWidget {
   final OrderItem order;
+  final OrderRecord? orderRecord;
+  final OrderService? orderService;
+  final bool allowCustomerCancel;
   final VoidCallback onBack;
   final VoidCallback? onRateOrder;
   final VoidCallback? onChatWithMaker;
@@ -13,21 +19,148 @@ class OrderDetailScreen extends StatelessWidget {
   const OrderDetailScreen({
     super.key,
     required this.order,
+    this.orderRecord,
+    this.orderService,
+    this.allowCustomerCancel = true,
     required this.onBack,
     this.onRateOrder,
     this.onChatWithMaker,
   });
 
   @override
+  State<OrderDetailScreen> createState() => _OrderDetailScreenState();
+}
+
+class _OrderDetailScreenState extends State<OrderDetailScreen> {
+  late OrderStatus _currentStatus;
+  bool _isUpdating = false;
+
+  OrderService get _orderService => widget.orderService ?? OrderService.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentStatus = widget.orderRecord?.status ?? widget.order.status;
+  }
+
+  String _formatRs(int amount) {
+    return 'Rs ${amount.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}';
+  }
+
+  Future<void> _cancelOrder() async {
+    final record = widget.orderRecord;
+    if (record == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(
+          'Cancel Order',
+          style: AppTypography.serif(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            color: AppColors.textPrimary,
+          ),
+        ),
+        content: Text(
+          'Are you sure you want to cancel order ${record.orderNumber}?',
+          style: AppTypography.sans(
+            fontSize: 13,
+            color: AppColors.textSecondary,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Keep Order'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: const Text(
+              'Cancel Order',
+              style: TextStyle(color: Color(0xFFD32F2F)),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isUpdating = true);
+    try {
+      await _orderService.updateOrderStatus(
+        order: record,
+        newStatus: OrderStatus.cancelled,
+      );
+      if (!mounted) return;
+      setState(() {
+        _currentStatus = OrderStatus.cancelled;
+        _isUpdating = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Order cancelled.'),
+          backgroundColor: AppColors.primary,
+        ),
+      );
+    } on OrderException catch (e) {
+      if (!mounted) return;
+      setState(() => _isUpdating = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: const Color(0xFFD32F2F),
+        ),
+      );
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final record = widget.orderRecord;
+    final orderNumber = record?.orderNumber ?? widget.order.orderId;
+    final dateText = record?.dateText ?? widget.order.dateText;
+    final tracking = record?.trackingNumber.isNotEmpty == true
+        ? record!.trackingNumber
+        : 'TRX-82914-LHE';
+    final makerName = record?.primaryMaker ?? 'Sage Studio';
+    final paymentMethod = record?.paymentMethod ?? 'Cash on Delivery';
+    final deliveryFee = record?.deliveryFee ?? 250;
+    final subtotal = record?.subtotal ??
+        (widget.order.totalAmount - 250).clamp(0, widget.order.totalAmount);
+    final total = record?.totalAmount ?? widget.order.totalAmount;
+    final addressText = record?.deliveryAddressText.isNotEmpty == true
+        ? '${record!.recipientName}\n${record.deliveryAddressText}\nPhone: ${record.customerPhone}'
+        : '${widget.order.buyerName}\n${widget.order.city}';
+
+    final lineItems = record?.items ??
+        widget.order.itemNames
+            .map(
+              (title) => OrderLineItem(
+                productId: '',
+                vendorId: '',
+                title: title,
+                maker: makerName,
+                price: total,
+                quantity: 1,
+                selectedColor: 'Blush Pink',
+                imagePath: widget.order.primaryImage,
+              ),
+            )
+            .toList();
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
         backgroundColor: AppColors.background,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new, size: 18, color: AppColors.textPrimary),
-          onPressed: onBack,
+          icon: const Icon(
+            Icons.arrow_back_ios_new,
+            size: 18,
+            color: AppColors.textPrimary,
+          ),
+          onPressed: widget.onBack,
         ),
         title: Text(
           'Order Details',
@@ -71,7 +204,7 @@ class OrderDetailScreen extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              order.orderId,
+                              orderNumber,
                               style: AppTypography.sans(
                                 fontSize: 18,
                                 fontWeight: FontWeight.bold,
@@ -80,7 +213,7 @@ class OrderDetailScreen extends StatelessWidget {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              order.dateText,
+                              dateText,
                               style: AppTypography.sans(
                                 fontSize: 11,
                                 color: AppColors.textMuted,
@@ -89,32 +222,33 @@ class OrderDetailScreen extends StatelessWidget {
                           ],
                         ),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
                           decoration: BoxDecoration(
-                            color: _getStatusBg(order.status),
+                            color: _getStatusBg(_currentStatus),
                             borderRadius: BorderRadius.circular(14),
                           ),
                           child: Text(
-                            order.statusLabel,
+                            _statusLabel(_currentStatus),
                             style: AppTypography.sans(
                               fontSize: 12,
                               fontWeight: FontWeight.bold,
-                              color: _getStatusTextColor(order.status),
+                              color: _getStatusTextColor(_currentStatus),
                             ),
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 20),
-
-                    // Tracking Stepper Timeline
-                    _buildTrackingTimeline(order.status),
+                    _buildTrackingTimeline(_currentStatus, record?.createdAt),
                   ],
                 ),
               ),
               const SizedBox(height: 20),
 
-              // Courier Dispatch Info (if shipped or making)
+              // Courier Dispatch Info
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
@@ -130,7 +264,11 @@ class OrderDetailScreen extends StatelessWidget {
                         color: AppColors.surface,
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(Icons.local_shipping_outlined, color: AppColors.primary, size: 20),
+                      child: const Icon(
+                        Icons.local_shipping_outlined,
+                        color: AppColors.primary,
+                        size: 20,
+                      ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -138,7 +276,7 @@ class OrderDetailScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Trax Logistics • Express Tracking',
+                            record?.shippingSpeed ?? 'Standard Courier Delivery',
                             style: AppTypography.sans(
                               fontSize: 12,
                               fontWeight: FontWeight.bold,
@@ -146,7 +284,7 @@ class OrderDetailScreen extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            'Tracking Number: TRX-82914-LHE',
+                            'Tracking Number: $tracking',
                             style: AppTypography.sans(
                               fontSize: 11,
                               color: AppColors.textSecondary,
@@ -155,13 +293,27 @@ class OrderDetailScreen extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const Icon(Icons.copy_outlined, size: 16, color: AppColors.textMuted),
+                    IconButton(
+                      icon: const Icon(
+                        Icons.copy_outlined,
+                        size: 16,
+                        color: AppColors.textMuted,
+                      ),
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: tracking));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Tracking number $tracking copied'),
+                            duration: const Duration(seconds: 1),
+                          ),
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),
               const SizedBox(height: 20),
 
-              // Items Ordered Section
               Text(
                 'Items Ordered',
                 style: AppTypography.serif(
@@ -179,18 +331,16 @@ class OrderDetailScreen extends StatelessWidget {
                   border: Border.all(color: AppColors.borderLight),
                 ),
                 child: Column(
-                  children: order.itemNames.map((name) {
+                  children: lineItems.map((line) {
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8.0),
                       child: Row(
                         children: [
-                          ClipRRect(
+                          CrochetImage(
+                            imagePath: line.imagePath,
+                            width: 52,
+                            height: 52,
                             borderRadius: BorderRadius.circular(12),
-                            child: CrochetImage(
-                              imagePath: order.primaryImage,
-                              width: 52,
-                              height: 52,
-                            ),
                           ),
                           const SizedBox(width: 14),
                           Expanded(
@@ -198,7 +348,7 @@ class OrderDetailScreen extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  name,
+                                  line.title,
                                   style: AppTypography.serif(
                                     fontSize: 14,
                                     fontWeight: FontWeight.bold,
@@ -206,7 +356,7 @@ class OrderDetailScreen extends StatelessWidget {
                                   ),
                                 ),
                                 Text(
-                                  'Handmade with soft combed cotton',
+                                  'By ${line.maker} • ${line.selectedColor}',
                                   style: AppTypography.sans(
                                     fontSize: 11,
                                     color: AppColors.textMuted,
@@ -214,7 +364,7 @@ class OrderDetailScreen extends StatelessWidget {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  'Qty: 1',
+                                  'Qty: ${line.quantity}',
                                   style: AppTypography.sans(
                                     fontSize: 11,
                                     color: AppColors.textSecondary,
@@ -224,7 +374,7 @@ class OrderDetailScreen extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            'Rs ${order.totalAmount.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}',
+                            _formatRs(line.lineTotal),
                             style: AppTypography.sans(
                               fontSize: 13,
                               fontWeight: FontWeight.bold,
@@ -239,7 +389,7 @@ class OrderDetailScreen extends StatelessWidget {
               ),
               const SizedBox(height: 20),
 
-              // Maker Contact Section
+              // Maker Info Section
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
@@ -258,7 +408,7 @@ class OrderDetailScreen extends StatelessWidget {
                       ),
                       child: Center(
                         child: Text(
-                          'S',
+                          makerName.isNotEmpty ? makerName[0].toUpperCase() : 'S',
                           style: AppTypography.serif(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
@@ -273,7 +423,7 @@ class OrderDetailScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Crafted by Sage Studio',
+                            'Crafted by $makerName',
                             style: AppTypography.sans(
                               fontSize: 13,
                               fontWeight: FontWeight.bold,
@@ -281,7 +431,7 @@ class OrderDetailScreen extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            'Verified Artisan • 4.8 ★ (142 reviews)',
+                            'Verified Loop & Lace Artisan',
                             style: AppTypography.sans(
                               fontSize: 11,
                               color: AppColors.textSecondary,
@@ -290,25 +440,21 @@ class OrderDetailScreen extends StatelessWidget {
                         ],
                       ),
                     ),
-                    OutlinedButton.icon(
-                      onPressed: onChatWithMaker ??
-                          () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Maker message thread opened!'),
-                                backgroundColor: AppColors.primary,
-                              ),
-                            );
-                          },
-                      icon: const Icon(Icons.chat_bubble_outline, size: 14),
-                      label: const Text('Message'),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        minimumSize: Size.zero,
-                        side: const BorderSide(color: AppColors.primary),
-                        foregroundColor: AppColors.primary,
+                    if (widget.onChatWithMaker != null)
+                      OutlinedButton.icon(
+                        onPressed: widget.onChatWithMaker,
+                        icon: const Icon(Icons.storefront_outlined, size: 14),
+                        label: const Text('View Shop'),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          minimumSize: Size.zero,
+                          side: const BorderSide(color: AppColors.primary),
+                          foregroundColor: AppColors.primary,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -335,22 +481,40 @@ class OrderDetailScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${order.buyerName}\nHouse 42, Block J, Model Town, ${order.city}\nPhone: +92 300 4567890',
+                      addressText,
                       style: AppTypography.sans(
                         fontSize: 12,
                         color: AppColors.textSecondary,
                         height: 1.4,
                       ),
                     ),
+                    if (record?.makerNote.isNotEmpty == true) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        'Note: ${record!.makerNote}',
+                        style: AppTypography.sans(
+                          fontSize: 12,
+                          color: AppColors.primary,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
+                    ],
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 12.0),
                       child: Divider(height: 1, color: AppColors.borderLight),
                     ),
-                    _buildInvoiceRow('Payment method', 'Cash on Delivery'),
+                    _buildInvoiceRow('Payment method', paymentMethod),
                     const SizedBox(height: 6),
-                    _buildInvoiceRow('Subtotal', 'Rs ${(order.totalAmount - 250).toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}'),
+                    _buildInvoiceRow('Subtotal', _formatRs(subtotal)),
                     const SizedBox(height: 6),
-                    _buildInvoiceRow('Courier fee', 'Rs 250'),
+                    _buildInvoiceRow('Courier fee', _formatRs(deliveryFee)),
+                    if ((record?.discount ?? 0) > 0) ...[
+                      const SizedBox(height: 6),
+                      _buildInvoiceRow(
+                        'Promo Discount',
+                        '-${_formatRs(record!.discount)}',
+                      ),
+                    ],
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 8.0),
                       child: Divider(height: 1, color: AppColors.borderLight),
@@ -359,7 +523,7 @@ class OrderDetailScreen extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          'Total Paid / Due',
+                          'Total',
                           style: AppTypography.sans(
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
@@ -367,7 +531,7 @@ class OrderDetailScreen extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          'Rs ${order.totalAmount.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}',
+                          _formatRs(total),
                           style: AppTypography.sans(
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
@@ -381,32 +545,60 @@ class OrderDetailScreen extends StatelessWidget {
               ),
               const SizedBox(height: 24),
 
-              // Bottom Actions
               Row(
                 children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Downloading invoice PDF...'),
-                            backgroundColor: AppColors.sage,
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.download_outlined, size: 16),
-                      label: const Text('Invoice'),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        side: const BorderSide(color: AppColors.border),
+                  if (widget.allowCustomerCancel &&
+                      _currentStatus == OrderStatus.pending &&
+                      record != null)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _isUpdating ? null : _cancelOrder,
+                        icon: const Icon(
+                          Icons.cancel_outlined,
+                          size: 16,
+                          color: Color(0xFFD32F2F),
+                        ),
+                        label: const Text(
+                          'Cancel Order',
+                          style: TextStyle(color: Color(0xFFD32F2F)),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          side: const BorderSide(color: Color(0xFFEF9A9A)),
+                        ),
+                      ),
+                    )
+                  else
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Clipboard.setData(
+                            ClipboardData(
+                              text:
+                                  'Order $orderNumber • $makerName • Total ${_formatRs(total)}',
+                            ),
+                          );
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Order summary copied to clipboard.'),
+                              backgroundColor: AppColors.sage,
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.copy_outlined, size: 16),
+                        label: const Text('Copy Summary'),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          side: const BorderSide(color: AppColors.border),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  if (order.status == OrderStatus.delivered && onRateOrder != null)
+                  if (_currentStatus == OrderStatus.delivered &&
+                      widget.onRateOrder != null) ...[
+                    const SizedBox(width: 12),
                     Expanded(
                       child: ElevatedButton.icon(
-                        onPressed: onRateOrder,
+                        onPressed: widget.onRateOrder,
                         icon: const Icon(Icons.star_outline, size: 16),
                         label: const Text('Rate Order'),
                         style: ElevatedButton.styleFrom(
@@ -415,6 +607,7 @@ class OrderDetailScreen extends StatelessWidget {
                         ),
                       ),
                     ),
+                  ],
                 ],
               ),
               const SizedBox(height: 20),
@@ -425,73 +618,88 @@ class OrderDetailScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildTrackingTimeline(OrderStatus status) {
-    int currentStep = 2; // Default making
-    if (status == OrderStatus.pending) currentStep = 1;
+  Widget _buildTrackingTimeline(OrderStatus status, DateTime? createdAt) {
+    if (status == OrderStatus.cancelled) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFEBEE),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          'This order was cancelled.',
+          textAlign: TextAlign.center,
+          style: AppTypography.sans(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: const Color(0xFFC62828),
+          ),
+        ),
+      );
+    }
+
+    int currentStep = 1;
     if (status == OrderStatus.making) currentStep = 2;
     if (status == OrderStatus.shipped) currentStep = 3;
     if (status == OrderStatus.delivered) currentStep = 4;
 
     final steps = [
-      {'title': 'Ordered', 'desc': '8 Oct'},
+      {'title': 'Ordered', 'desc': formatMarketplaceDate(createdAt)},
       {'title': 'Making', 'desc': 'By Maker'},
-      {'title': 'Shipped', 'desc': 'Trax Courier'},
+      {'title': 'Shipped', 'desc': 'Courier'},
       {'title': 'Delivered', 'desc': 'Doorstep'},
     ];
 
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: List.generate(steps.length, (index) {
-            final isReached = index + 1 <= currentStep;
-            return Column(
-              children: [
-                Container(
-                  width: 26,
-                  height: 26,
-                  decoration: BoxDecoration(
-                    color: isReached ? AppColors.primary : AppColors.surfaceWarm,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: isReached ? AppColors.primary : AppColors.border,
-                      width: 1.5,
-                    ),
-                  ),
-                  child: Center(
-                    child: isReached
-                        ? const Icon(Icons.check, size: 14, color: Colors.white)
-                        : Text(
-                            '${index + 1}',
-                            style: AppTypography.sans(
-                              fontSize: 11,
-                              color: AppColors.textMuted,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                  ),
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: List.generate(steps.length, (index) {
+        final isReached = index + 1 <= currentStep;
+        return Column(
+          children: [
+            Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                color: isReached ? AppColors.primary : AppColors.surfaceWarm,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: isReached ? AppColors.primary : AppColors.border,
+                  width: 1.5,
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  steps[index]['title']!,
-                  style: AppTypography.sans(
-                    fontSize: 11,
-                    fontWeight: isReached ? FontWeight.bold : FontWeight.w500,
-                    color: isReached ? AppColors.textPrimary : AppColors.textMuted,
-                  ),
-                ),
-                Text(
-                  steps[index]['desc']!,
-                  style: AppTypography.sans(
-                    fontSize: 9,
-                    color: AppColors.textMuted,
-                  ),
-                ),
-              ],
-            );
-          }),
-        ),
-      ],
+              ),
+              child: Center(
+                child: isReached
+                    ? const Icon(Icons.check, size: 14, color: Colors.white)
+                    : Text(
+                        '${index + 1}',
+                        style: AppTypography.sans(
+                          fontSize: 11,
+                          color: AppColors.textMuted,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              steps[index]['title']!,
+              style: AppTypography.sans(
+                fontSize: 11,
+                fontWeight: isReached ? FontWeight.bold : FontWeight.w500,
+                color: isReached ? AppColors.textPrimary : AppColors.textMuted,
+              ),
+            ),
+            Text(
+              steps[index]['desc']!,
+              style: AppTypography.sans(
+                fontSize: 9,
+                color: AppColors.textMuted,
+              ),
+            ),
+          ],
+        );
+      }),
     );
   }
 
@@ -501,14 +709,36 @@ class OrderDetailScreen extends StatelessWidget {
       children: [
         Text(
           label,
-          style: AppTypography.sans(fontSize: 12, color: AppColors.textSecondary),
+          style: AppTypography.sans(
+            fontSize: 12,
+            color: AppColors.textSecondary,
+          ),
         ),
         Text(
           value,
-          style: AppTypography.sans(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textPrimary),
+          style: AppTypography.sans(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: AppColors.textPrimary,
+          ),
         ),
       ],
     );
+  }
+
+  String _statusLabel(OrderStatus status) {
+    switch (status) {
+      case OrderStatus.pending:
+        return 'Pending';
+      case OrderStatus.making:
+        return 'Making';
+      case OrderStatus.shipped:
+        return 'Shipped';
+      case OrderStatus.delivered:
+        return 'Delivered';
+      case OrderStatus.cancelled:
+        return 'Cancelled';
+    }
   }
 
   Color _getStatusBg(OrderStatus status) {
@@ -541,4 +771,3 @@ class OrderDetailScreen extends StatelessWidget {
     }
   }
 }
-
