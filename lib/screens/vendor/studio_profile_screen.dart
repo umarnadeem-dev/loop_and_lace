@@ -4,6 +4,7 @@ import '../../models/user_profile.dart';
 import '../../services/user_profile_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/local_image_gallery.dart';
+import '../../viewmodels/vendor_viewmodels.dart';
 import '../../widgets/profile_avatar.dart';
 import '../../widgets/single_image_picker_sheet.dart';
 
@@ -30,14 +31,17 @@ class _StudioProfileScreenState extends State<StudioProfileScreen> {
   late final _locationController = TextEditingController(
     text: widget.studio.location,
   );
-  late String _imagePath = widget.studio.imagePath;
-  bool _isSaving = false;
+  late final _viewModel = StudioProfileViewModel(
+    studio: widget.studio,
+    userProfileService: widget.userProfileService,
+  );
 
   @override
   void dispose() {
     _nameController.dispose();
     _bioController.dispose();
     _locationController.dispose();
+    _viewModel.dispose();
     super.dispose();
   }
 
@@ -47,26 +51,16 @@ class _StudioProfileScreenState extends State<StudioProfileScreen> {
       title: 'Studio photo',
       galleryOptions: LocalImageGallery.vendorImages,
     );
-    if (image != null && mounted) setState(() => _imagePath = image);
+    if (image != null && mounted) _viewModel.setImage(image);
   }
 
   Future<void> _save() async {
-    setState(() => _isSaving = true);
-    String? error;
-    try {
-      await (widget.userProfileService ?? UserProfileService.instance)
-          .updateStudioProfile(
-            studio: widget.studio,
-            studioName: _nameController.text,
-            bio: _bioController.text,
-            location: _locationController.text,
-            imagePath: _imagePath,
-          );
-    } on UserProfileException catch (e) {
-      error = e.message;
-    }
+    final error = await _viewModel.save(
+      studioName: _nameController.text,
+      bio: _bioController.text,
+      location: _locationController.text,
+    );
     if (!mounted) return;
-    setState(() => _isSaving = false);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(error ?? 'Studio profile saved.'),
@@ -80,63 +74,66 @@ class _StudioProfileScreenState extends State<StudioProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
+    return ListenableBuilder(
+      listenable: _viewModel,
+      builder: (context, _) => Scaffold(
         backgroundColor: AppColors.background,
-        elevation: 0,
-        title: Text(
-          'Studio Profile',
-          style: AppTypography.serif(
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-            color: AppColors.textPrimary,
+        appBar: AppBar(
+          backgroundColor: AppColors.background,
+          elevation: 0,
+          title: Text(
+            'Studio Profile',
+            style: AppTypography.serif(
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+              color: AppColors.textPrimary,
+            ),
           ),
         ),
-      ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            children: [
-              GestureDetector(
-                onTap: _isSaving ? null : _changePhoto,
-                child: ProfileAvatar(
-                  name: _nameController.text,
-                  imagePath: _imagePath,
-                  size: 86,
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              children: [
+                GestureDetector(
+                  onTap: _viewModel.isSaving ? null : _changePhoto,
+                  child: ProfileAvatar(
+                    name: _nameController.text,
+                    imagePath: _viewModel.imagePath,
+                    size: 86,
+                  ),
                 ),
-              ),
-              TextButton(
-                onPressed: _isSaving ? null : _changePhoto,
-                child: const Text('Change photo'),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _nameController,
-                decoration: const InputDecoration(labelText: 'Studio name'),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _locationController,
-                decoration: const InputDecoration(labelText: 'City'),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _bioController,
-                maxLines: 4,
-                decoration: const InputDecoration(labelText: 'About'),
-              ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
-                  onPressed: _isSaving ? null : _save,
-                  child: Text(_isSaving ? 'Saving...' : 'Save Studio'),
+                TextButton(
+                  onPressed: _viewModel.isSaving ? null : _changePhoto,
+                  child: const Text('Change photo'),
                 ),
-              ),
-            ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _nameController,
+                  decoration: const InputDecoration(labelText: 'Studio name'),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _locationController,
+                  decoration: const InputDecoration(labelText: 'City'),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _bioController,
+                  maxLines: 4,
+                  decoration: const InputDecoration(labelText: 'About'),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton(
+                    onPressed: _viewModel.isSaving ? null : _save,
+                    child: Text(_viewModel.isSaving ? 'Saving...' : 'Save Studio'),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../models/app_models.dart';
-import '../../services/auth_service.dart';
 import '../../services/catalog_service.dart';
 import '../../services/engagement_service.dart';
 import '../../services/order_service.dart';
@@ -41,15 +40,11 @@ class VendorDashboardScreen extends StatefulWidget {
 class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
   late final VendorDashboardViewModel _viewModel;
 
-  String get _resolvedVendorId => widget.vendorId?.trim().isNotEmpty == true
-      ? widget.vendorId!.trim()
-      : (AuthService.instance.currentUser?.uid ?? '');
-
   @override
   void initState() {
     super.initState();
     _viewModel = VendorDashboardViewModel(
-      vendorId: _resolvedVendorId,
+      vendorId: widget.vendorId,
       studioName: widget.studioName,
       orderService: widget.orderService,
       catalogService: widget.catalogService,
@@ -61,7 +56,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
   void didUpdateWidget(covariant VendorDashboardScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     _viewModel.updateScope(
-      vendorId: _resolvedVendorId,
+      vendorId: widget.vendorId,
       studioName: widget.studioName,
     );
   }

@@ -5,7 +5,6 @@ import '../../models/catalog_models.dart';
 import '../../models/marketplace_models.dart';
 import '../../models/user_profile.dart';
 import '../../services/admin_service.dart';
-import '../../services/auth_service.dart';
 import '../../services/catalog_service.dart';
 import '../../services/order_service.dart';
 import '../../theme/app_theme.dart';
@@ -384,9 +383,7 @@ class _AdminCatalogModerationScreenState
       context,
       MaterialPageRoute(
         builder: (ctx) => NewListingScreen(
-          vendorId: widget.adminUid?.trim().isNotEmpty == true
-              ? widget.adminUid
-              : AuthService.instance.currentUser?.uid,
+          vendorId: widget.adminUid,
           studioName: 'Loop & Lace Studio',
           existingListing: existing,
           studios: _viewModel.activeVendors,

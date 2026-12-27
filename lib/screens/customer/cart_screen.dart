@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../models/app_models.dart';
 import '../../models/marketplace_models.dart';
-import '../../services/auth_service.dart';
 import '../../services/cart_wishlist_service.dart';
 import '../../theme/app_theme.dart';
 import '../../viewmodels/customer_commerce_viewmodels.dart';
@@ -34,15 +33,11 @@ class CartScreen extends StatefulWidget {
 class _CartScreenState extends State<CartScreen> {
   late final CartViewModel _viewModel;
 
-  String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
-      ? widget.uid!.trim()
-      : (AuthService.instance.currentUser?.uid ?? '');
-
   @override
   void initState() {
     super.initState();
     _viewModel = CartViewModel(
-      uid: _resolvedUid,
+      uid: widget.uid,
       cartWishlistService: widget.cartWishlistService,
     );
   }
@@ -50,7 +45,7 @@ class _CartScreenState extends State<CartScreen> {
   @override
   void didUpdateWidget(covariant CartScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _viewModel.updateUid(_resolvedUid);
+    _viewModel.updateUid(widget.uid);
   }
 
   @override

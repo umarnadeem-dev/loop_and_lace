@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../models/app_models.dart';
-import '../../services/auth_service.dart';
 import '../../services/cart_wishlist_service.dart';
 import '../../services/catalog_service.dart';
 import '../../services/engagement_service.dart';
@@ -48,10 +47,6 @@ class _PatternDetailScreenState extends State<PatternDetailScreen> {
     const Color(0xFFDCA852), // Mustard
   ];
 
-  String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
-      ? widget.uid!.trim()
-      : (AuthService.instance.currentUser?.uid ?? '');
-
   ProductItem get _resolvedProduct =>
       widget.product ??
       ProductItem(
@@ -69,7 +64,7 @@ class _PatternDetailScreenState extends State<PatternDetailScreen> {
   void initState() {
     super.initState();
     _viewModel = PatternDetailViewModel(
-      uid: _resolvedUid,
+      uid: widget.uid,
       product: _resolvedProduct,
       initialStep: widget.initialStep,
       catalogService: widget.catalogService,
@@ -82,7 +77,7 @@ class _PatternDetailScreenState extends State<PatternDetailScreen> {
   void didUpdateWidget(covariant PatternDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     _viewModel.updateScope(
-      uid: _resolvedUid,
+      uid: widget.uid,
       product: _resolvedProduct,
     );
   }
@@ -106,6 +101,19 @@ class _PatternDetailScreenState extends State<PatternDetailScreen> {
       return;
     }
     widget.onAddToCart?.call();
+  }
+
+  Future<void> _toggleFavorite() async {
+    final result = await _viewModel.toggleFavorite();
+    if (result == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.message),
+        duration: Duration(seconds: result.isError ? 4 : 1),
+        backgroundColor:
+            result.isError ? const Color(0xFFD32F2F) : AppColors.primary,
+      ),
+    );
   }
 
   @override
@@ -178,23 +186,7 @@ class _PatternDetailScreenState extends State<PatternDetailScreen> {
                         top: 20,
                         right: 28,
                         child: GestureDetector(
-                          onTap: () async {
-                            try {
-                              final added = await _viewModel.toggleFavorite();
-                              if (added == null || !context.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    added
-                                        ? '${product.title} saved to wishlist'
-                                        : '${product.title} removed from wishlist',
-                                  ),
-                                  duration: const Duration(seconds: 1),
-                                  backgroundColor: AppColors.primary,
-                                ),
-                              );
-                            } catch (_) {}
-                          },
+                          onTap: _toggleFavorite,
                           child: Container(
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(

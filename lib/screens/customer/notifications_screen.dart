@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../models/marketplace_models.dart';
-import '../../services/auth_service.dart';
 import '../../services/engagement_service.dart';
 import '../../theme/app_theme.dart';
 import '../../viewmodels/customer_account_viewmodels.dart';
@@ -25,15 +24,11 @@ class NotificationsScreen extends StatefulWidget {
 class _NotificationsScreenState extends State<NotificationsScreen> {
   late final NotificationsViewModel _viewModel;
 
-  String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
-      ? widget.uid!.trim()
-      : (AuthService.instance.currentUser?.uid ?? '');
-
   @override
   void initState() {
     super.initState();
     _viewModel = NotificationsViewModel(
-      uid: _resolvedUid,
+      uid: widget.uid,
       engagementService: widget.engagementService,
     );
   }
@@ -41,7 +36,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   @override
   void didUpdateWidget(covariant NotificationsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _viewModel.updateUid(_resolvedUid);
+    _viewModel.updateUid(widget.uid);
   }
 
   @override

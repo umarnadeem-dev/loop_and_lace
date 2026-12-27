@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../services/auth_service.dart';
 import '../../services/engagement_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/local_image_gallery.dart';
@@ -48,22 +47,15 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
     const Color(0xFFDCA852), // Mustard
   ];
 
-  EngagementService get _service =>
-      widget.engagementService ?? EngagementService.instance;
-  String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
-      ? widget.uid!.trim()
-      : (AuthService.instance.currentUser?.uid ?? '');
-
   @override
   void initState() {
     super.initState();
     _viewModel = CustomOrderViewModel(
-      uid: _resolvedUid,
-      customerName: widget.customerName ??
-          AuthService.displayNameOrEmail(AuthService.instance.currentUser),
+      uid: widget.uid,
+      customerName: widget.customerName,
       targetVendorId: widget.targetVendorId ?? '',
       targetMakerName: widget.targetMakerName ?? 'Any Available Maker',
-      engagementService: _service,
+      engagementService: widget.engagementService,
     );
     final targetDate = DateTime.now().add(const Duration(days: 14));
     _dateController.text =

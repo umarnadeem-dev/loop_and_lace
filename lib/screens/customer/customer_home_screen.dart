@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../models/app_models.dart';
-import '../../services/auth_service.dart';
 import '../../services/cart_wishlist_service.dart';
 import '../../services/catalog_service.dart';
 import '../../theme/app_theme.dart';
@@ -44,15 +43,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   final TextEditingController _searchController = TextEditingController();
   late final CustomerHomeViewModel _viewModel;
 
-  String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
-      ? widget.uid!.trim()
-      : (AuthService.instance.currentUser?.uid ?? '');
-
   @override
   void initState() {
     super.initState();
     _viewModel = CustomerHomeViewModel(
-      uid: _resolvedUid,
+      uid: widget.uid,
       catalogService: widget.catalogService,
       cartWishlistService: widget.cartWishlistService,
     );
@@ -61,7 +56,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   @override
   void didUpdateWidget(covariant CustomerHomeScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _viewModel.updateUid(_resolvedUid);
+    _viewModel.updateUid(widget.uid);
   }
 
   @override
@@ -69,6 +64,19 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     _searchController.dispose();
     _viewModel.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleFavorite(ProductItem product) async {
+    final result = await _viewModel.toggleFavorite(product);
+    if (result == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.message),
+        duration: Duration(seconds: result.isError ? 4 : 1),
+        backgroundColor:
+            result.isError ? const Color(0xFFD32F2F) : AppColors.primary,
+      ),
+    );
   }
 
   @override
@@ -554,38 +562,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     top: 8,
                     right: 8,
                     child: GestureDetector(
-                      onTap: () async {
-                        final messenger = ScaffoldMessenger.of(context);
-                        try {
-                          final added = await _viewModel.toggleFavorite(product);
-                          if (added == null) {
-                            setState(() {
-                              product.isFavorite = !product.isFavorite;
-                            });
-                            return;
-                          }
-                          if (!mounted) return;
-                          messenger.showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                added
-                                    ? '${product.title} saved to wishlist'
-                                    : '${product.title} removed from wishlist',
-                              ),
-                              duration: const Duration(seconds: 1),
-                              backgroundColor: AppColors.primary,
-                            ),
-                          );
-                        } on CartWishlistException catch (e) {
-                          if (!mounted) return;
-                          messenger.showSnackBar(
-                            SnackBar(
-                              content: Text(e.message),
-                              backgroundColor: const Color(0xFFD32F2F),
-                            ),
-                          );
-                        }
-                      },
+                      onTap: () => _toggleFavorite(product),
                       child: Container(
                         padding: const EdgeInsets.all(6),
                         decoration: BoxDecoration(

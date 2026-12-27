@@ -8,14 +8,34 @@ import '../models/marketplace_models.dart';
 import '../services/cart_wishlist_service.dart';
 import '../services/catalog_service.dart';
 import '../services/engagement_service.dart';
+import 'view_model_support.dart';
+
+Future<ActionResult> _toggleFavorite(
+  CartWishlistService service,
+  String uid,
+  ProductItem product,
+) async {
+  try {
+    final added = await service.toggleFavorite(uid: uid, product: product);
+    return (
+      message: added
+          ? '${product.title} saved to wishlist'
+          : '${product.title} removed from wishlist',
+      isError: false,
+    );
+  } on CartWishlistException catch (e) {
+    return (message: e.message, isError: true);
+  }
+}
 
 /// ViewModel for [CustomerHomeScreen].
 class CustomerHomeViewModel extends ChangeNotifier {
   CustomerHomeViewModel({
-    required this._uid,
+    required String? uid,
     CatalogService? catalogService,
     CartWishlistService? cartWishlistService,
-  })  : _catalogService = catalogService ?? CatalogService.instance,
+  })  : _uid = resolveUid(uid),
+        _catalogService = catalogService ?? CatalogService.instance,
         _cartWishlistService =
             cartWishlistService ?? CartWishlistService.instance {
     _subscribeCatalog();
@@ -78,7 +98,8 @@ class CustomerHomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateUid(String uid) {
+  void updateUid(String? uid) {
+    uid = resolveUid(uid);
     if (_uid == uid) return;
     _uid = uid;
     _subscribeFavorites();
@@ -118,9 +139,13 @@ class CustomerHomeViewModel extends ChangeNotifier {
     }, onError: (_) {});
   }
 
-  Future<bool?> toggleFavorite(ProductItem product) async {
-    if (_uid.isEmpty || !_cartWishlistService.isAvailable) return null;
-    return _cartWishlistService.toggleFavorite(uid: _uid, product: product);
+  Future<ActionResult?> toggleFavorite(ProductItem product) async {
+    if (_uid.isEmpty || !_cartWishlistService.isAvailable) {
+      product.isFavorite = !product.isFavorite;
+      notifyListeners();
+      return null;
+    }
+    return _toggleFavorite(_cartWishlistService, _uid, product);
   }
 
   @override
@@ -135,10 +160,11 @@ class CustomerHomeViewModel extends ChangeNotifier {
 /// ViewModel for [CollectionExploreScreen].
 class CollectionExploreViewModel extends ChangeNotifier {
   CollectionExploreViewModel({
-    required this._uid,
+    required String? uid,
     CatalogService? catalogService,
     CartWishlistService? cartWishlistService,
-  })  : _catalogService = catalogService ?? CatalogService.instance,
+  })  : _uid = resolveUid(uid),
+        _catalogService = catalogService ?? CatalogService.instance,
         _cartWishlistService =
             cartWishlistService ?? CartWishlistService.instance {
     _listingsSub = _catalogService.watchListings().listen(
@@ -194,9 +220,13 @@ class CollectionExploreViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool?> toggleFavorite(ProductItem product) async {
-    if (_uid.isEmpty || !_cartWishlistService.isAvailable) return null;
-    return _cartWishlistService.toggleFavorite(uid: _uid, product: product);
+  Future<ActionResult?> toggleFavorite(ProductItem product) async {
+    if (_uid.isEmpty || !_cartWishlistService.isAvailable) {
+      product.isFavorite = !product.isFavorite;
+      notifyListeners();
+      return null;
+    }
+    return _toggleFavorite(_cartWishlistService, _uid, product);
   }
 
   @override
@@ -284,13 +314,14 @@ class PatternLibraryViewModel extends ChangeNotifier {
 /// ViewModel for [PatternDetailScreen].
 class PatternDetailViewModel extends ChangeNotifier {
   PatternDetailViewModel({
-    required this._uid,
+    required String? uid,
     required this._product,
     required int initialStep,
     CatalogService? catalogService,
     CartWishlistService? cartWishlistService,
     EngagementService? engagementService,
-  })  : _initialStep = initialStep,
+  })  : _uid = resolveUid(uid),
+        _initialStep = initialStep,
         _currentStep = initialStep < 1 ? 1 : initialStep,
         _catalogService = catalogService ?? CatalogService.instance,
         _cartWishlistService =
@@ -352,7 +383,8 @@ class PatternDetailViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateScope({required String uid, required ProductItem product}) {
+  void updateScope({required String? uid, required ProductItem product}) {
+    uid = resolveUid(uid);
     if (_uid == uid && _product.id == product.id) return;
     _uid = uid;
     _product = product;
@@ -413,9 +445,9 @@ class PatternDetailViewModel extends ChangeNotifier {
     );
   }
 
-  Future<bool?> toggleFavorite() async {
+  Future<ActionResult?> toggleFavorite() async {
     if (_uid.isEmpty || !_cartWishlistService.isAvailable) return null;
-    return _cartWishlistService.toggleFavorite(uid: _uid, product: product);
+    return _toggleFavorite(_cartWishlistService, _uid, product);
   }
 
   Future<String?> addToCart() async {
@@ -452,9 +484,10 @@ class PatternDetailViewModel extends ChangeNotifier {
 /// ViewModel for [WishlistScreen].
 class WishlistViewModel extends ChangeNotifier {
   WishlistViewModel({
-    required this._uid,
+    required String? uid,
     CartWishlistService? cartWishlistService,
-  })  : _service = cartWishlistService ?? CartWishlistService.instance {
+  })  : _uid = resolveUid(uid),
+        _service = cartWishlistService ?? CartWishlistService.instance {
     _subscribe();
   }
 
@@ -472,7 +505,8 @@ class WishlistViewModel extends ChangeNotifier {
   bool get hasError => _hasError;
   String? get busyProductId => _busyProductId;
 
-  void updateUid(String uid) {
+  void updateUid(String? uid) {
+    uid = resolveUid(uid);
     if (_uid == uid) return;
     _uid = uid;
     _subscribe();

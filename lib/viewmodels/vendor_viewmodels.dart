@@ -11,16 +11,19 @@ import '../services/engagement_service.dart';
 import '../services/image_upload_service.dart';
 import '../services/order_service.dart';
 import '../utils/image_source.dart';
+import '../services/user_profile_service.dart';
+import 'view_model_support.dart';
 
 /// ViewModel for [VendorDashboardScreen].
 class VendorDashboardViewModel extends ChangeNotifier {
   VendorDashboardViewModel({
-    required this._vendorId,
+    required String? vendorId,
     required this._studioName,
     OrderService? orderService,
     CatalogService? catalogService,
     EngagementService? engagementService,
-  })  : _orderService = orderService ?? OrderService.instance,
+  })  : _vendorId = resolveUid(vendorId),
+        _orderService = orderService ?? OrderService.instance,
         _catalogService = catalogService ?? CatalogService.instance,
         _engagementService = engagementService ?? EngagementService.instance {
     _subscribe();
@@ -58,7 +61,11 @@ class VendorDashboardViewModel extends ChangeNotifier {
     return avg.toStringAsFixed(1);
   }
 
-  void updateScope({required String vendorId, required String studioName}) {
+  void updateScope({
+    required String? vendorId,
+    required String studioName,
+  }) {
+    vendorId = resolveUid(vendorId);
     if (_vendorId == vendorId && _studioName == studioName) return;
     _vendorId = vendorId;
     _studioName = studioName;
@@ -102,12 +109,102 @@ class VendorDashboardViewModel extends ChangeNotifier {
   }
 }
 
+/// ViewModel for [StudioProfileScreen].
+class StudioProfileViewModel extends ChangeNotifier with SafeNotifier {
+  StudioProfileViewModel({
+    required this._studio,
+    UserProfileService? userProfileService,
+  })  : _service = userProfileService ?? UserProfileService.instance,
+        _imagePath = _studio.imagePath;
+
+  final VendorApplication _studio;
+  final UserProfileService _service;
+  String _imagePath;
+  bool _isSaving = false;
+
+  String get imagePath => _imagePath;
+  bool get isSaving => _isSaving;
+
+  void setImage(String imagePath) {
+    _imagePath = imagePath;
+    notifyListeners();
+  }
+
+  /// Returns an error message, or null when the studio was saved.
+  Future<String?> save({
+    required String studioName,
+    required String bio,
+    required String location,
+  }) async {
+    _isSaving = true;
+    notifyListeners();
+    try {
+      await _service.updateStudioProfile(
+        studio: _studio,
+        studioName: studioName,
+        bio: bio,
+        location: location,
+        imagePath: _imagePath,
+      );
+      return null;
+    } on UserProfileException catch (e) {
+      return e.message;
+    } finally {
+      _isSaving = false;
+      notifyListeners();
+    }
+  }
+}
+
+/// ViewModel for [VendorApplicationSheet].
+class VendorApplicationViewModel extends ChangeNotifier with SafeNotifier {
+  VendorApplicationViewModel({
+    required this._uid,
+    UserProfileService? userProfileService,
+  }) : _service = userProfileService ?? UserProfileService.instance;
+
+  final String _uid;
+  final UserProfileService _service;
+  bool _isSubmitting = false;
+  String? _errorMessage;
+
+  bool get isSubmitting => _isSubmitting;
+  String? get errorMessage => _errorMessage;
+
+  /// Returns true when the application was sent.
+  Future<bool> submit({
+    required String studioName,
+    required String bio,
+    required String location,
+  }) async {
+    _isSubmitting = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      await _service.submitVendorApplication(
+        uid: _uid,
+        studioName: studioName.trim(),
+        bio: bio.trim(),
+        location: location.trim(),
+      );
+      return true;
+    } on UserProfileException catch (e) {
+      _errorMessage = e.message;
+      return false;
+    } finally {
+      _isSubmitting = false;
+      notifyListeners();
+    }
+  }
+}
+
 /// ViewModel for [VendorListingsScreen].
 class VendorListingsViewModel extends ChangeNotifier {
   VendorListingsViewModel({
-    required this._vendorId,
+    required String? vendorId,
     CatalogService? catalogService,
-  })  : _catalogService = catalogService ?? CatalogService.instance {
+  })  : _vendorId = resolveUid(vendorId),
+        _catalogService = catalogService ?? CatalogService.instance {
     _subscribe();
   }
 
@@ -154,7 +251,8 @@ class VendorListingsViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateVendorId(String vendorId) {
+  void updateVendorId(String? vendorId) {
+    vendorId = resolveUid(vendorId);
     if (_vendorId == vendorId) return;
     _vendorId = vendorId;
     _subscribe();
@@ -228,13 +326,14 @@ class VendorListingsViewModel extends ChangeNotifier {
 /// ViewModel for [NewListingScreen].
 class NewListingViewModel extends ChangeNotifier {
   NewListingViewModel({
-    required this._vendorId,
+    required String? vendorId,
     required this._studioName,
     this.existingListing,
     List<VendorApplication>? studios,
     CatalogService? catalogService,
     ImageUploadService? imageUploadService,
-  })  : _catalogService = catalogService ?? CatalogService.instance,
+  })  : _vendorId = resolveUid(vendorId),
+        _catalogService = catalogService ?? CatalogService.instance,
         _imageUploadService =
             imageUploadService ?? ImageUploadService.instance {
     _setUpStudios(studios);
@@ -558,10 +657,11 @@ class NewListingViewModel extends ChangeNotifier {
 /// ViewModel for [VendorOrdersScreen].
 class VendorOrdersViewModel extends ChangeNotifier {
   VendorOrdersViewModel({
-    required this._vendorId,
+    required String? vendorId,
     required this._studioName,
     OrderService? orderService,
-  })  : _orderService = orderService ?? OrderService.instance {
+  })  : _vendorId = resolveUid(vendorId),
+        _orderService = orderService ?? OrderService.instance {
     _subscribe();
   }
 
@@ -595,7 +695,11 @@ class VendorOrdersViewModel extends ChangeNotifier {
       )
       .length;
 
-  void updateScope({required String vendorId, required String studioName}) {
+  void updateScope({
+    required String? vendorId,
+    required String studioName,
+  }) {
+    vendorId = resolveUid(vendorId);
     if (_vendorId == vendorId && _studioName == studioName) return;
     _vendorId = vendorId;
     _studioName = studioName;

@@ -65,95 +65,68 @@ class _AuthGateState extends State<AuthGate> {
     _viewModel.showLoginScreen();
   }
 
+  Future<void> _signOut() async {
+    final error = await _viewModel.signOut();
+    if (!mounted) return;
+    if (error == null) {
+      _handleSignedOut();
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: _viewModel,
       builder: (context, _) {
-        return StreamBuilder<User?>(
-          stream: _viewModel.userChanges,
-          builder: (context, authSnapshot) {
-            if (authSnapshot.connectionState == ConnectionState.waiting) {
-              return const _AuthLoadingScreen();
-            }
+        if (_viewModel.isLoading) return const _AuthLoadingScreen();
 
-            final user = authSnapshot.data;
-            if (user != null) {
-              return StreamBuilder<UserProfile>(
-                stream: _viewModel.watchUserProfile(user),
-                builder: (context, profileSnapshot) {
-                  if (profileSnapshot.connectionState ==
-                          ConnectionState.waiting &&
-                      !profileSnapshot.hasData) {
-                    return const _AuthLoadingScreen();
-                  }
+        final user = _viewModel.user;
+        final profile = _viewModel.profile;
+        if (user != null && profile != null) {
+          if (profile.isBlocked) {
+            return _BlockedAccountScreen(onSignOut: _signOut);
+          }
+          return widget.authenticatedBuilder(
+            context,
+            user,
+            profile,
+            _handleSignedOut,
+          );
+        }
 
-                  final profile = profileSnapshot.data ??
-                      UserProfile(
-                        uid: user.uid,
-                        name: user.displayName?.trim() ?? '',
-                        email: user.email?.trim() ?? '',
-                        photoUrl: user.photoURL,
-                        role: AppRole.customer,
-                      );
-
-                  if (profile.isBlocked) {
-                    return _BlockedAccountScreen(
-                      onSignOut: () async {
-                        try {
-                          await _viewModel.authService.signOut();
-                          _handleSignedOut();
-                        } on AuthException catch (e) {
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(e.message)),
-                          );
-                        }
-                      },
-                    );
-                  }
-
-                  return widget.authenticatedBuilder(
-                    context,
-                    user,
-                    profile,
-                    _handleSignedOut,
-                  );
-                },
+        if (_viewModel.showLoginAfterLogout) {
+          return LoginScreen(
+            authService: _viewModel.authService,
+            userProfileService: _viewModel.userProfileService,
+            onLoginSuccess: () =>
+                _handleAuthenticated(context, AppRole.customer),
+            onSwitchToSignUp: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (ctx) => SignUpScreen(
+                    authService: _viewModel.authService,
+                    userProfileService: _viewModel.userProfileService,
+                    onSignUpSuccess: (role) =>
+                        _handleAuthenticated(ctx, role),
+                    onSwitchToLogin: () => Navigator.pop(ctx),
+                    onBack: () => Navigator.pop(ctx),
+                  ),
+                ),
               );
-            }
+            },
+            onBack: _viewModel.showWelcomeScreen,
+          );
+        }
 
-            if (_viewModel.showLoginAfterLogout) {
-              return LoginScreen(
-                authService: _viewModel.authService,
-                userProfileService: _viewModel.userProfileService,
-                onLoginSuccess: () =>
-                    _handleAuthenticated(context, AppRole.customer),
-                onSwitchToSignUp: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (ctx) => SignUpScreen(
-                        authService: _viewModel.authService,
-                        userProfileService: _viewModel.userProfileService,
-                        onSignUpSuccess: (role) =>
-                            _handleAuthenticated(ctx, role),
-                        onSwitchToLogin: () => Navigator.pop(ctx),
-                        onBack: () => Navigator.pop(ctx),
-                      ),
-                    ),
-                  );
-                },
-                onBack: _viewModel.showWelcomeScreen,
-              );
-            }
-
-            return AuthFlowWrapper(
-              authService: _viewModel.authService,
-              userProfileService: _viewModel.userProfileService,
-              onAuthenticated: (role) => _handleAuthenticated(context, role),
-            );
-          },
+        return AuthFlowWrapper(
+          authService: _viewModel.authService,
+          userProfileService: _viewModel.userProfileService,
+          onAuthenticated: (role) => _handleAuthenticated(context, role),
         );
       },
     );
@@ -251,10 +224,6 @@ class AuthFlowWrapper extends StatelessWidget {
     this.onAuthenticated,
   });
 
-  AuthService get _resolvedAuthService => authService ?? AuthService.instance;
-  UserProfileService get _resolvedProfileService =>
-      userProfileService ?? UserProfileService.instance;
-
   void _finishAuth(BuildContext context, AppRole role) {
     if (onAuthenticated != null) {
       onAuthenticated!(role);
@@ -266,8 +235,8 @@ class AuthFlowWrapper extends StatelessWidget {
   void _openLogin(BuildContext context, {bool replace = false}) {
     final route = MaterialPageRoute(
       builder: (ctx) => LoginScreen(
-        authService: _resolvedAuthService,
-        userProfileService: _resolvedProfileService,
+        authService: authService,
+        userProfileService: userProfileService,
         onLoginSuccess: () => _finishAuth(ctx, AppRole.customer),
         onSwitchToSignUp: () => _openSignUp(ctx, replace: true),
         onBack: () => Navigator.pop(ctx),
@@ -283,8 +252,8 @@ class AuthFlowWrapper extends StatelessWidget {
   void _openSignUp(BuildContext context, {bool replace = false}) {
     final route = MaterialPageRoute(
       builder: (ctx) => SignUpScreen(
-        authService: _resolvedAuthService,
-        userProfileService: _resolvedProfileService,
+        authService: authService,
+        userProfileService: userProfileService,
         onSignUpSuccess: (role) => _finishAuth(ctx, role),
         onSwitchToLogin: () => _openLogin(ctx, replace: true),
         onBack: () => Navigator.pop(ctx),

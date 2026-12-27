@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../models/app_models.dart';
-import '../../services/auth_service.dart';
 import '../../services/engagement_service.dart';
 import '../../theme/app_theme.dart';
 import '../../viewmodels/customer_account_viewmodels.dart';
@@ -41,26 +40,18 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
   final TextEditingController _commentController = TextEditingController();
   late final WriteReviewViewModel _viewModel;
 
-  EngagementService get _service =>
-      widget.engagementService ?? EngagementService.instance;
-  String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
-      ? widget.uid!.trim()
-      : (AuthService.instance.currentUser?.uid ?? '');
-  String get _resolvedName => widget.customerName?.trim().isNotEmpty == true
-      ? widget.customerName!.trim()
-      : AuthService.displayNameOrEmail(AuthService.instance.currentUser);
 
   @override
   void initState() {
     super.initState();
     _viewModel = WriteReviewViewModel(
-      uid: _resolvedUid,
-      customerName: _resolvedName,
+      uid: widget.uid,
+      customerName: widget.customerName,
       productId: widget.productId,
       vendorId: widget.vendorId,
       productTitle: widget.productTitle,
       makerName: widget.makerName,
-      engagementService: _service,
+      engagementService: widget.engagementService,
     );
   }
 
@@ -310,7 +301,7 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                         ),
                       ),
                       Text(
-                        'Display name as "$_resolvedName"',
+                        'Display name as "${_viewModel.customerName}"',
                         style: AppTypography.sans(
                           fontSize: 11,
                           color: AppColors.textMuted,

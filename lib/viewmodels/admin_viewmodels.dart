@@ -10,14 +10,16 @@ import '../services/admin_service.dart';
 import '../services/demo_data_seeder_service.dart';
 import '../services/order_service.dart';
 import '../utils/screen_catalog.dart';
+import 'view_model_support.dart';
 
 /// ViewModel for [AdminPanelScreen].
 class AdminPanelViewModel extends ChangeNotifier {
   AdminPanelViewModel({
-    required this._adminUid,
+    required String? adminUid,
     AdminService? adminService,
     DemoDataSeederService? demoSeederService,
-  })  : _adminService = adminService ?? AdminService.instance,
+  })  : _adminUid = resolveUid(adminUid),
+        _adminService = adminService ?? AdminService.instance,
         _demoSeeder = demoSeederService ?? DemoDataSeederService.instance {
     _subscribe();
     _watchTickets();

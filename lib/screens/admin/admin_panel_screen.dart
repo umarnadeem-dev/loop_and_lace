@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../models/user_profile.dart';
 import '../../services/admin_service.dart';
-import '../../services/auth_service.dart';
 import '../../services/demo_data_seeder_service.dart';
 import '../../theme/app_theme.dart';
 import '../../viewmodels/admin_viewmodels.dart';
@@ -32,15 +31,11 @@ class AdminPanelScreen extends StatefulWidget {
 class _AdminPanelScreenState extends State<AdminPanelScreen> {
   late final AdminPanelViewModel _viewModel;
 
-  String get _resolvedAdminUid => widget.adminUid?.trim().isNotEmpty == true
-      ? widget.adminUid!.trim()
-      : (AuthService.instance.currentUser?.uid ?? '');
-
   @override
   void initState() {
     super.initState();
     _viewModel = AdminPanelViewModel(
-      adminUid: _resolvedAdminUid,
+      adminUid: widget.adminUid,
       adminService: widget.adminService,
       demoSeederService: widget.demoSeederService,
     );
@@ -310,7 +305,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                                     builder: (_) =>
                                         AdminCatalogModerationScreen(
                                       adminService: service,
-                                      adminUid: _resolvedAdminUid,
+                                      adminUid: widget.adminUid,
                                     ),
                                   ),
                                 ),

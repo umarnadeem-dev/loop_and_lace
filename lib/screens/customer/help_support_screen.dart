@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../services/auth_service.dart';
 import '../../services/engagement_service.dart';
 import '../../theme/app_theme.dart';
 import '../../viewmodels/customer_account_viewmodels.dart';
@@ -29,19 +28,12 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
   final TextEditingController _ticketController = TextEditingController();
   late final HelpSupportViewModel _viewModel;
 
-  String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
-      ? widget.uid!.trim()
-      : (AuthService.instance.currentUser?.uid ?? '');
-  String get _resolvedEmail => widget.userEmail?.trim().isNotEmpty == true
-      ? widget.userEmail!.trim()
-      : (AuthService.instance.currentUser?.email ?? '');
-
   @override
   void initState() {
     super.initState();
     _viewModel = HelpSupportViewModel(
-      uid: _resolvedUid,
-      email: _resolvedEmail,
+      uid: widget.uid,
+      email: widget.userEmail,
       engagementService: widget.engagementService,
     );
   }

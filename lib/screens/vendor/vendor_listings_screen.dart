@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../models/catalog_models.dart';
-import '../../services/auth_service.dart';
 import '../../services/catalog_service.dart';
 import '../../theme/app_theme.dart';
 import '../../viewmodels/vendor_viewmodels.dart';
@@ -31,10 +30,6 @@ class VendorListingsScreen extends StatefulWidget {
 class _VendorListingsScreenState extends State<VendorListingsScreen> {
   late final VendorListingsViewModel _viewModel;
 
-  String get _resolvedVendorId => widget.vendorId?.trim().isNotEmpty == true
-      ? widget.vendorId!.trim()
-      : (AuthService.instance.currentUser?.uid ?? '');
-
   String get _resolvedStudioName => widget.studioName?.trim().isNotEmpty == true
       ? widget.studioName!.trim()
       : 'My Studio';
@@ -43,7 +38,7 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
   void initState() {
     super.initState();
     _viewModel = VendorListingsViewModel(
-      vendorId: _resolvedVendorId,
+      vendorId: widget.vendorId,
       catalogService: widget.catalogService,
     );
   }
@@ -51,7 +46,7 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
   @override
   void didUpdateWidget(covariant VendorListingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _viewModel.updateVendorId(_resolvedVendorId);
+    _viewModel.updateVendorId(widget.vendorId);
   }
 
   @override
@@ -65,7 +60,7 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
       context,
       MaterialPageRoute(
         builder: (ctx) => NewListingScreen(
-          vendorId: _resolvedVendorId,
+          vendorId: widget.vendorId,
           studioName: _resolvedStudioName,
           existingListing: item,
           catalogService: _viewModel.catalogService,

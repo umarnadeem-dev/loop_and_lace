@@ -10,13 +10,15 @@ import '../models/user_profile.dart';
 import '../services/address_service.dart';
 import '../services/catalog_service.dart';
 import '../services/engagement_service.dart';
+import 'view_model_support.dart';
 
 /// ViewModel for [AddressListScreen].
 class AddressListViewModel extends ChangeNotifier {
   AddressListViewModel({
-    required this._uid,
+    required String? uid,
     AddressService? addressService,
-  })  : _service = addressService ?? AddressService.instance {
+  })  : _uid = resolveUid(uid),
+        _service = addressService ?? AddressService.instance {
     _subscribe();
   }
 
@@ -37,7 +39,6 @@ class AddressListViewModel extends ChangeNotifier {
   bool get isLoading => _isLoading;
   bool get hasError => _hasError;
   bool get isMutating => _isMutating;
-  AddressService get addressService => _service;
 
   List<UserAddress> get filteredAddresses {
     final query = _searchQuery.trim().toLowerCase();
@@ -70,7 +71,8 @@ class AddressListViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateUid(String uid) {
+  void updateUid(String? uid) {
+    uid = resolveUid(uid);
     if (_uid == uid) return;
     _uid = uid;
     _subscribe();
@@ -130,16 +132,107 @@ class AddressListViewModel extends ChangeNotifier {
   }
 }
 
+/// ViewModel for the add/edit address sheet.
+class AddressFormViewModel extends ChangeNotifier with SafeNotifier {
+  AddressFormViewModel({
+    required String? uid,
+    required String initialCity,
+    this._existing,
+    AddressService? addressService,
+  })  : _uid = resolveUid(uid),
+        _service = addressService ?? AddressService.instance,
+        _selectedCity = initialCity,
+        _selectedType = _existing?.addressType ?? 'Home',
+        _isDefault = _existing?.isDefault ?? false;
+
+  final String _uid;
+  final UserAddress? _existing;
+  final AddressService _service;
+  String _selectedCity;
+  String _selectedType;
+  bool _isDefault;
+  bool _isSaving = false;
+  String? _errorMessage;
+
+  bool get isEditing => _existing != null;
+  String get selectedCity => _selectedCity;
+  String get selectedType => _selectedType;
+  bool get isDefault => _isDefault;
+  bool get isSaving => _isSaving;
+  String? get errorMessage => _errorMessage;
+
+  void selectCity(String city) {
+    _selectedCity = city;
+    notifyListeners();
+  }
+
+  void selectType(String type) {
+    _selectedType = type;
+    notifyListeners();
+  }
+
+  void setDefault(bool value) {
+    _isDefault = value;
+    notifyListeners();
+  }
+
+  /// Returns true when the address was stored.
+  Future<bool> save({
+    required String recipientName,
+    required String phone,
+    required String streetAddress,
+    required String area,
+    required String postalCode,
+    required String floorNumber,
+  }) async {
+    _isSaving = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    final address = UserAddress(
+      id: _existing?.id ?? '',
+      addressType: _selectedType,
+      recipientName: recipientName.trim(),
+      phone: phone.trim(),
+      streetAddress: streetAddress.trim(),
+      area: area.trim(),
+      city: _selectedCity,
+      postalCode: postalCode.trim(),
+      floorNumber: floorNumber.trim(),
+      isDefault: _isDefault,
+      createdAt: _existing?.createdAt,
+    );
+    try {
+      if (isEditing) {
+        await _service.updateAddress(uid: _uid, address: address);
+      } else {
+        await _service.addAddress(uid: _uid, address: address);
+      }
+      return true;
+    } on AddressException catch (e) {
+      _errorMessage = e.message;
+    } catch (_) {
+      _errorMessage = 'Unable to save address right now. Please try again.';
+    } finally {
+      _isSaving = false;
+      notifyListeners();
+    }
+    return false;
+  }
+}
+
 /// ViewModel for [CustomOrderScreen].
 class CustomOrderViewModel extends ChangeNotifier {
   CustomOrderViewModel({
-    required this._uid,
-    required this._customerName,
+    required String? uid,
+    required String? customerName,
     this._targetVendorId = '',
     this._targetMakerName = 'Any Available Maker',
     EngagementService? engagementService,
     CatalogService? catalogService,
-  }) : _service = engagementService ?? EngagementService.instance {
+  })  : _uid = resolveUid(uid),
+        _customerName = resolveDisplayName(customerName),
+        _service = engagementService ?? EngagementService.instance {
     _catSub = (catalogService ?? CatalogService.instance)
         .watchCategories()
         .listen((data) {
@@ -259,11 +352,12 @@ class CustomOrderViewModel extends ChangeNotifier {
 /// ViewModel for [CustomOrdersListScreen].
 class CustomOrdersListViewModel extends ChangeNotifier {
   CustomOrdersListViewModel({
-    required this._uid,
+    required String? uid,
     required this._isVendorView,
     this._studioName,
     EngagementService? engagementService,
-  })  : _service = engagementService ?? EngagementService.instance {
+  })  : _uid = resolveUid(uid),
+        _service = engagementService ?? EngagementService.instance {
     _subscribe();
   }
 
@@ -284,10 +378,11 @@ class CustomOrdersListViewModel extends ChangeNotifier {
   bool get isUpdating => _isUpdating;
 
   void updateScope({
-    required String uid,
+    required String? uid,
     required bool isVendorView,
     String? studioName,
   }) {
+    uid = resolveUid(uid);
     if (_uid == uid &&
         _isVendorView == isVendorView &&
         _studioName == studioName) {
@@ -476,17 +571,20 @@ class VendorProfileViewModel extends ChangeNotifier {
 /// ViewModel for [WriteReviewScreen].
 class WriteReviewViewModel extends ChangeNotifier {
   WriteReviewViewModel({
-    required this._uid,
-    required this._customerName,
+    required String? uid,
+    required String? customerName,
     required this._productId,
     required this._vendorId,
     required this._productTitle,
     required this._makerName,
     EngagementService? engagementService,
-  })  : _service = engagementService ?? EngagementService.instance;
+  })  : _uid = resolveUid(uid),
+        _customerName = resolveDisplayName(customerName),
+        _service = engagementService ?? EngagementService.instance;
 
   final String _uid;
   final String _customerName;
+  String get customerName => _customerName;
   final String _productId;
   final String _vendorId;
   final String _productTitle;
@@ -593,9 +691,10 @@ class WriteReviewViewModel extends ChangeNotifier {
 /// ViewModel for [NotificationsScreen].
 class NotificationsViewModel extends ChangeNotifier {
   NotificationsViewModel({
-    required this._uid,
+    required String? uid,
     EngagementService? engagementService,
-  })  : _service = engagementService ?? EngagementService.instance {
+  })  : _uid = resolveUid(uid),
+        _service = engagementService ?? EngagementService.instance {
     _subscribe();
   }
 
@@ -612,7 +711,8 @@ class NotificationsViewModel extends ChangeNotifier {
   bool get hasError => _hasError;
   int get unreadCount => _notifications.where((n) => !n.isRead).length;
 
-  void updateUid(String uid) {
+  void updateUid(String? uid) {
+    uid = resolveUid(uid);
     if (_uid == uid) return;
     _uid = uid;
     _subscribe();
@@ -657,10 +757,12 @@ class NotificationsViewModel extends ChangeNotifier {
 /// ViewModel for [HelpSupportScreen].
 class HelpSupportViewModel extends ChangeNotifier {
   HelpSupportViewModel({
-    required this._uid,
-    required this._email,
+    required String? uid,
+    required String? email,
     EngagementService? engagementService,
-  }) : _service = engagementService ?? EngagementService.instance {
+  })  : _uid = resolveUid(uid),
+        _email = resolveEmail(email),
+        _service = engagementService ?? EngagementService.instance {
     _ticketsSub = _service.watchSupportTickets(_uid).listen((data) {
       _tickets = data;
       notifyListeners();
@@ -806,6 +908,15 @@ class EditProfileViewModel extends ChangeNotifier {
   String get skillLevel => _skillLevel;
   String get favoriteCategory => _favoriteCategory;
   bool get isSaving => _isSaving;
+
+  /// Photo chosen on this screen; null keeps the saved one.
+  String? _newPhoto;
+  String? get newPhoto => _newPhoto;
+
+  void setPhoto(String photo) {
+    _newPhoto = photo;
+    notifyListeners();
+  }
 
   void selectCity(String city) {
     if (_selectedCity == city || _isSaving) return;

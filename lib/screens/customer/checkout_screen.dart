@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../models/app_models.dart';
 import '../../models/marketplace_models.dart';
 import '../../services/address_service.dart';
-import '../../services/auth_service.dart';
 import '../../services/order_service.dart';
 import '../../theme/app_theme.dart';
 import '../../viewmodels/customer_commerce_viewmodels.dart';
@@ -51,13 +50,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   final TextEditingController _noteController = TextEditingController();
   final TextEditingController _promoController = TextEditingController();
 
-  AddressService get _addressService =>
-      widget.addressService ?? AddressService.instance;
-  OrderService get _orderService => widget.orderService ?? OrderService.instance;
-
-  String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
-      ? widget.uid!.trim()
-      : (AuthService.instance.currentUser?.uid ?? '');
 
   IconData _paymentIcon(String title) {
     switch (title) {
@@ -74,13 +66,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   void initState() {
     super.initState();
     _viewModel = CheckoutViewModel(
-      uid: _resolvedUid,
+      uid: widget.uid,
       cartItems: widget.cartItems,
       customerName: widget.customerName ?? '',
       customerEmail: widget.customerEmail ?? '',
       initialPaymentMethod: widget.initialPaymentMethod,
-      addressService: _addressService,
-      orderService: _orderService,
+      addressService: widget.addressService,
+      orderService: widget.orderService,
     );
   }
 
@@ -96,7 +88,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
-    if (!_orderService.isAvailable || _resolvedUid.isEmpty) {
+    if (!_viewModel.canSaveOrders) {
       widget.onOrderPlaced();
       return;
     }
@@ -126,7 +118,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.uid != widget.uid ||
         oldWidget.addressService != widget.addressService) {
-      _viewModel.updateUid(_resolvedUid);
+      _viewModel.updateUid(widget.uid);
     }
   }
 
@@ -135,8 +127,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       context,
       MaterialPageRoute(
         builder: (context) => AddressListScreen(
-          uid: _resolvedUid,
-          addressService: _addressService,
+          uid: widget.uid,
+          addressService: widget.addressService,
           initialRecipientName: widget.initialRecipientName,
           initialPhone: widget.initialPhone,
           initialCity: widget.initialCity,

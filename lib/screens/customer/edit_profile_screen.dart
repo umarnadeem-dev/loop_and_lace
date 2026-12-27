@@ -49,9 +49,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late TextEditingController _phoneController;
   late final EditProfileViewModel _viewModel;
 
-  /// Photo chosen on this screen; null keeps the saved one.
-  String? _newPhoto;
-
   @override
   void initState() {
     super.initState();
@@ -79,7 +76,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       context,
       title: 'Profile photo',
     );
-    if (photo != null && mounted) setState(() => _newPhoto = photo);
+    if (photo != null && mounted) _viewModel.setPhoto(photo);
   }
 
   @override
@@ -122,7 +119,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     children: [
                       ProfileAvatar(
                         name: _nameController.text,
-                        imagePath: _newPhoto ?? widget.initialPhotoUrl,
+                        imagePath: _viewModel.newPhoto ?? widget.initialPhotoUrl,
                         size: 86,
                       ),
                       Positioned(
@@ -304,7 +301,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                               _phoneController.text.trim(),
                               _viewModel.skillLevel,
                               _viewModel.favoriteCategory,
-                              _newPhoto,
+                              _viewModel.newPhoto,
                             );
                           });
                           if (!context.mounted) return;

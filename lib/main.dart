@@ -128,20 +128,21 @@ class LoopAndLaceApp extends StatelessWidget {
 /// Signs out the current Firebase user and returns cleanly to the Login screen.
 Future<void> performAppSignOut({
   required BuildContext context,
-  required AuthService authService,
+  required Future<String?> Function() signOut,
   VoidCallback? onSignedOut,
 }) async {
-  try {
-    await authService.signOut();
+  final error = await signOut();
+  if (error == null) {
     onSignedOut?.call();
     if (context.mounted) {
       Navigator.of(context).popUntil((route) => route.isFirst);
     }
-  } on AuthException catch (e) {
-    if (!context.mounted) return;
+    return;
+  }
+  if (context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(e.message),
+        content: Text(error),
         backgroundColor: const Color(0xFFD32F2F),
       ),
     );
@@ -695,7 +696,7 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
                 : null,
             onLogoutTap: () => performAppSignOut(
               context: context,
-              authService: _viewModel.authService,
+              signOut: _viewModel.signOut,
               onSignedOut: widget.onSignedOut,
             ),
           ),
@@ -989,7 +990,7 @@ class _VendorMainShellState extends State<VendorMainShell> {
         },
         onLogoutTap: () => performAppSignOut(
           context: context,
-          authService: _authService,
+          signOut: _viewModel.signOut,
           onSignedOut: widget.onSignedOut,
         ),
       ),
@@ -1179,7 +1180,7 @@ class _AdminMainShellState extends State<AdminMainShell> {
         onBecomeVendorTap: _openCustomerApp,
         onLogoutTap: () => performAppSignOut(
           context: context,
-          authService: _authService,
+          signOut: _viewModel.signOut,
           onSignedOut: widget.onSignedOut,
         ),
       ),

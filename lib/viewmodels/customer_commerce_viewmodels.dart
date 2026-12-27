@@ -8,13 +8,15 @@ import '../models/user_address.dart';
 import '../services/address_service.dart';
 import '../services/cart_wishlist_service.dart';
 import '../services/order_service.dart';
+import 'view_model_support.dart';
 
 /// ViewModel for [CartScreen].
 class CartViewModel extends ChangeNotifier {
   CartViewModel({
-    required this._uid,
+    required String? uid,
     CartWishlistService? cartWishlistService,
-  })  : _service = cartWishlistService ?? CartWishlistService.instance {
+  })  : _uid = resolveUid(uid),
+        _service = cartWishlistService ?? CartWishlistService.instance {
     _subscribe();
   }
 
@@ -52,7 +54,8 @@ class CartViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateUid(String uid) {
+  void updateUid(String? uid) {
+    uid = resolveUid(uid);
     if (_uid == uid) return;
     _uid = uid;
     _subscribe();
@@ -105,14 +108,15 @@ class CartViewModel extends ChangeNotifier {
 /// ViewModel for [CheckoutScreen].
 class CheckoutViewModel extends ChangeNotifier {
   CheckoutViewModel({
-    required this._uid,
+    required String? uid,
     required this._cartItems,
     required this._customerName,
     required this._customerEmail,
     String? initialPaymentMethod,
     AddressService? addressService,
     OrderService? orderService,
-  })  : _addressService = addressService ?? AddressService.instance,
+  })  : _uid = resolveUid(uid),
+        _addressService = addressService ?? AddressService.instance,
         _orderService = orderService ?? OrderService.instance {
     final initial = (initialPaymentMethod ?? '').trim();
     _selectedPaymentMethod = paymentOptions.any((o) => o['title'] == initial)
@@ -176,7 +180,8 @@ class CheckoutViewModel extends ChangeNotifier {
   int get discount => _discount;
   bool get isLoadingAddresses => _isLoadingAddresses;
   bool get isPlacingOrder => _isPlacingOrder;
-  AddressService get addressService => _addressService;
+  /// False for a signed-out preview, where nothing can be stored.
+  bool get canSaveOrders => _orderService.isAvailable && _uid.isNotEmpty;
 
   UserAddress? get selectedAddress {
     if (_addresses.isEmpty) return null;
@@ -235,7 +240,8 @@ class CheckoutViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateUid(String uid) {
+  void updateUid(String? uid) {
+    uid = resolveUid(uid);
     if (_uid == uid) return;
     _uid = uid;
     _subscribeAddresses();
@@ -306,9 +312,10 @@ class CheckoutViewModel extends ChangeNotifier {
 /// ViewModel for [OrdersTrackingScreen].
 class OrdersTrackingViewModel extends ChangeNotifier {
   OrdersTrackingViewModel({
-    required this._uid,
+    required String? uid,
     OrderService? orderService,
-  })  : _service = orderService ?? OrderService.instance {
+  })  : _uid = resolveUid(uid),
+        _service = orderService ?? OrderService.instance {
     _subscribe();
   }
 
@@ -347,7 +354,8 @@ class OrdersTrackingViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateUid(String uid) {
+  void updateUid(String? uid) {
+    uid = resolveUid(uid);
     if (_uid == uid) return;
     _uid = uid;
     _subscribe();

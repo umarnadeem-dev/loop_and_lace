@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../models/app_models.dart';
-import '../../services/auth_service.dart';
 import '../../services/cart_wishlist_service.dart';
 import '../../services/catalog_service.dart';
 import '../../theme/app_theme.dart';
@@ -35,15 +34,11 @@ class CollectionExploreScreen extends StatefulWidget {
 class _CollectionExploreScreenState extends State<CollectionExploreScreen> {
   late final CollectionExploreViewModel _viewModel;
 
-  String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
-      ? widget.uid!.trim()
-      : (AuthService.instance.currentUser?.uid ?? '');
-
   @override
   void initState() {
     super.initState();
     _viewModel = CollectionExploreViewModel(
-      uid: _resolvedUid,
+      uid: widget.uid,
       catalogService: widget.catalogService,
       cartWishlistService: widget.cartWishlistService,
     );
@@ -53,6 +48,19 @@ class _CollectionExploreScreenState extends State<CollectionExploreScreen> {
   void dispose() {
     _viewModel.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleFavorite(ProductItem product) async {
+    final result = await _viewModel.toggleFavorite(product);
+    if (result == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.message),
+        duration: Duration(seconds: result.isError ? 4 : 1),
+        backgroundColor:
+            result.isError ? const Color(0xFFD32F2F) : AppColors.primary,
+      ),
+    );
   }
 
   @override
@@ -390,16 +398,7 @@ class _CollectionExploreScreenState extends State<CollectionExploreScreen> {
                     top: 8,
                     right: 8,
                     child: GestureDetector(
-                      onTap: () async {
-                        try {
-                          final added = await _viewModel.toggleFavorite(product);
-                          if (added == null) {
-                            setState(() {
-                              product.isFavorite = !product.isFavorite;
-                            });
-                          }
-                        } catch (_) {}
-                      },
+                      onTap: () => _toggleFavorite(product),
                       child: Container(
                         padding: const EdgeInsets.all(6),
                         decoration: BoxDecoration(

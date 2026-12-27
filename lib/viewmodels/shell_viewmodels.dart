@@ -10,6 +10,7 @@ import '../services/cart_wishlist_service.dart';
 import '../services/catalog_service.dart';
 import '../services/user_profile_service.dart';
 import '../utils/screen_catalog.dart';
+import 'view_model_support.dart';
 
 /// ViewModel for [AuthGate].
 class AuthGateViewModel extends ChangeNotifier {
@@ -18,19 +19,64 @@ class AuthGateViewModel extends ChangeNotifier {
     UserProfileService? userProfileService,
   })  : _authService = authService ?? AuthService.instance,
         _userProfileService =
-            userProfileService ?? UserProfileService.instance;
+            userProfileService ?? UserProfileService.instance {
+    _userSub = _authService.userChanges.listen(
+      _onUserChanged,
+      onError: (_) => _onUserChanged(null),
+    );
+  }
 
   final AuthService _authService;
   final UserProfileService _userProfileService;
+  StreamSubscription<User?>? _userSub;
+  StreamSubscription<UserProfile>? _profileSub;
+  bool _isLoading = true;
+  User? _user;
+  UserProfile? _profile;
   bool _showLoginAfterLogout = false;
+
+  /// True until the session, and the profile of a signed-in user, are known.
+  bool get isLoading => _isLoading;
+  User? get user => _user;
+  UserProfile? get profile => _profile;
 
   bool get showLoginAfterLogout => _showLoginAfterLogout;
   AuthService get authService => _authService;
   UserProfileService get userProfileService => _userProfileService;
-  Stream<User?> get userChanges => _authService.userChanges;
 
-  Stream<UserProfile> watchUserProfile(User user) =>
-      _userProfileService.watchUserProfile(user);
+  void _onUserChanged(User? user) {
+    final isSameUser = user != null && user.uid == _user?.uid;
+    _user = user;
+    if (!isSameUser) _profile = null;
+    _isLoading = user != null && _profile == null;
+    _profileSub?.cancel();
+    _profileSub = user == null
+        ? null
+        : _userProfileService.watchUserProfile(user).listen(
+            _onProfileChanged,
+            // Keep the last known profile, so a dropped connection never
+            // changes which role's app is shown.
+            onError: (_) => _onProfileChanged(_profile ?? _basicProfile(user)),
+          );
+    notifyListeners();
+  }
+
+  void _onProfileChanged(UserProfile profile) {
+    _profile = profile;
+    _isLoading = false;
+    notifyListeners();
+  }
+
+  UserProfile _basicProfile(User user) => UserProfile(
+        uid: user.uid,
+        name: user.displayName?.trim() ?? '',
+        email: user.email?.trim() ?? '',
+        photoUrl: user.photoURL,
+        role: AppRole.customer,
+      );
+
+  /// Returns an error message, or null when signed out.
+  Future<String?> signOut() => signOutWith(_authService);
 
   void showLoginScreen() {
     if (_showLoginAfterLogout) return;
@@ -48,6 +94,13 @@ class AuthGateViewModel extends ChangeNotifier {
     if (!_showLoginAfterLogout) return;
     _showLoginAfterLogout = false;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _userSub?.cancel();
+    _profileSub?.cancel();
+    super.dispose();
   }
 }
 
@@ -133,6 +186,9 @@ class CustomerShellViewModel extends ChangeNotifier {
     }
     return 'Become a vendor';
   }
+
+  /// Returns an error message, or null when signed out.
+  Future<String?> signOut() => signOutWith(_authService);
 
   void setTab(int index) {
     if (_currentTabIndex == index) return;
@@ -266,6 +322,9 @@ abstract class _StaffShellViewModel extends ChangeNotifier {
   String? get photoUrl => _profile?.photoUrl ?? user?.photoURL;
   String get displayName =>
       _profile?.displayNameOrEmail ?? AuthService.displayNameOrEmail(user);
+
+  /// Returns an error message, or null when signed out.
+  Future<String?> signOut() => signOutWith(authService);
 
   void setTab(int index) {
     if (_currentTabIndex == index) return;
