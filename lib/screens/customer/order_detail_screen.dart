@@ -5,6 +5,7 @@ import '../../models/app_models.dart';
 import '../../models/marketplace_models.dart';
 import '../../services/order_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_commerce_viewmodels.dart';
 import '../../widgets/crochet_image.dart';
 
 class OrderDetailScreen extends StatefulWidget {
@@ -32,15 +33,22 @@ class OrderDetailScreen extends StatefulWidget {
 }
 
 class _OrderDetailScreenState extends State<OrderDetailScreen> {
-  late OrderStatus _currentStatus;
-  bool _isUpdating = false;
-
-  OrderService get _orderService => widget.orderService ?? OrderService.instance;
+  late final OrderDetailViewModel _viewModel;
 
   @override
   void initState() {
     super.initState();
-    _currentStatus = widget.orderRecord?.status ?? widget.order.status;
+    _viewModel = OrderDetailViewModel(
+      initialStatus: widget.orderRecord?.status ?? widget.order.status,
+      orderRecord: widget.orderRecord,
+      orderService: widget.orderService,
+    );
+  }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
   String _formatRs(int amount) {
@@ -86,33 +94,15 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     );
     if (confirmed != true || !mounted) return;
 
-    setState(() => _isUpdating = true);
-    try {
-      await _orderService.updateOrderStatus(
-        order: record,
-        newStatus: OrderStatus.cancelled,
-      );
-      if (!mounted) return;
-      setState(() {
-        _currentStatus = OrderStatus.cancelled;
-        _isUpdating = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Order cancelled.'),
-          backgroundColor: AppColors.primary,
-        ),
-      );
-    } on OrderException catch (e) {
-      if (!mounted) return;
-      setState(() => _isUpdating = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: const Color(0xFFD32F2F),
-        ),
-      );
-    }
+    final error = await _viewModel.cancelOrder();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(error ?? 'Order cancelled.'),
+        backgroundColor:
+            error == null ? AppColors.primary : const Color(0xFFD32F2F),
+      ),
+    );
   }
 
   @override
@@ -122,7 +112,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final dateText = record?.dateText ?? widget.order.dateText;
     final tracking = record?.trackingNumber.isNotEmpty == true
         ? record!.trackingNumber
-        : 'TRX-82914-LHE';
+        : '';
     final makerName = record?.primaryMaker ?? 'Sage Studio';
     final paymentMethod = record?.paymentMethod ?? 'Cash on Delivery';
     final deliveryFee = record?.deliveryFee ?? 250;
@@ -173,79 +163,83 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         centerTitle: false,
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Top Status Hero Card
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: AppColors.borderLight),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.03),
-                      blurRadius: 8,
-                      offset: const Offset(0, 3),
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final currentStatus = _viewModel.currentStatus;
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Top Status Hero Card
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: AppColors.borderLight),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.03),
+                          blurRadius: 8,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              orderNumber,
-                              style: AppTypography.sans(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.textPrimary,
-                              ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  orderNumber,
+                                  style: AppTypography.sans(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  dateText,
+                                  style: AppTypography.sans(
+                                    fontSize: 11,
+                                    color: AppColors.textMuted,
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              dateText,
-                              style: AppTypography.sans(
-                                fontSize: 11,
-                                color: AppColors.textMuted,
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _getStatusBg(currentStatus),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Text(
+                                _statusLabel(currentStatus),
+                                style: AppTypography.sans(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: _getStatusTextColor(currentStatus),
+                                ),
                               ),
                             ),
                           ],
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _getStatusBg(_currentStatus),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Text(
-                            _statusLabel(_currentStatus),
-                            style: AppTypography.sans(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: _getStatusTextColor(_currentStatus),
-                            ),
-                          ),
-                        ),
+                        const SizedBox(height: 20),
+                        _buildTrackingTimeline(currentStatus, record?.createdAt),
                       ],
                     ),
-                    const SizedBox(height: 20),
-                    _buildTrackingTimeline(_currentStatus, record?.createdAt),
-                  ],
-                ),
-              ),
+                  ),
               const SizedBox(height: 20),
 
               // Courier Dispatch Info
@@ -284,7 +278,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                             ),
                           ),
                           Text(
-                            'Tracking Number: $tracking',
+                            tracking.isEmpty
+                                ? 'Tracking number not available yet'
+                                : 'Tracking Number: $tracking',
                             style: AppTypography.sans(
                               fontSize: 11,
                               color: AppColors.textSecondary,
@@ -293,7 +289,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                         ],
                       ),
                     ),
-                    IconButton(
+                    if (tracking.isNotEmpty) IconButton(
                       icon: const Icon(
                         Icons.copy_outlined,
                         size: 16,
@@ -548,11 +544,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
               Row(
                 children: [
                   if (widget.allowCustomerCancel &&
-                      _currentStatus == OrderStatus.pending &&
+                      currentStatus == OrderStatus.pending &&
                       record != null)
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: _isUpdating ? null : _cancelOrder,
+                        onPressed: _viewModel.isUpdating ? null : _cancelOrder,
                         icon: const Icon(
                           Icons.cancel_outlined,
                           size: 16,
@@ -593,7 +589,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                         ),
                       ),
                     ),
-                  if (_currentStatus == OrderStatus.delivered &&
+                  if (currentStatus == OrderStatus.delivered &&
                       widget.onRateOrder != null) ...[
                     const SizedBox(width: 12),
                     Expanded(
@@ -613,6 +609,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
               const SizedBox(height: 20),
             ],
           ),
+        );
+          },
         ),
       ),
     );

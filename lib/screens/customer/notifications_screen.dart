@@ -4,6 +4,7 @@ import '../../models/marketplace_models.dart';
 import '../../services/auth_service.dart';
 import '../../services/engagement_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_account_viewmodels.dart';
 
 class NotificationsScreen extends StatefulWidget {
   final String? uid;
@@ -22,10 +23,8 @@ class NotificationsScreen extends StatefulWidget {
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
-  late Stream<List<AppNotificationRecord>> _notifStream;
+  late final NotificationsViewModel _viewModel;
 
-  EngagementService get _service =>
-      widget.engagementService ?? EngagementService.instance;
   String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
       ? widget.uid!.trim()
       : (AuthService.instance.currentUser?.uid ?? '');
@@ -33,20 +32,22 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   @override
   void initState() {
     super.initState();
-    _notifStream = _service.watchNotifications(_resolvedUid);
+    _viewModel = NotificationsViewModel(
+      uid: _resolvedUid,
+      engagementService: widget.engagementService,
+    );
   }
 
   @override
   void didUpdateWidget(covariant NotificationsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.uid != widget.uid ||
-        oldWidget.engagementService != widget.engagementService) {
-      _notifStream = _service.watchNotifications(_resolvedUid);
-    }
+    _viewModel.updateUid(_resolvedUid);
   }
 
-  Future<void> _markAllAsRead() async {
-    await _service.markAllNotificationsRead(_resolvedUid);
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
   @override
@@ -56,146 +57,141 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          child: ListenableBuilder(
+            listenable: _viewModel,
+            builder: (context, _) {
+              final all = _viewModel.notifications;
+              final now = DateTime.now();
+              final todayList = all.where((n) {
+                if (n.createdAt == null) return true;
+                return now.difference(n.createdAt!).inHours < 24;
+              }).toList();
+              final earlierList = all.where((n) {
+                if (n.createdAt == null) return false;
+                return now.difference(n.createdAt!).inHours >= 24;
+              }).toList();
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      IconButton(
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
-                        icon: const Icon(Icons.arrow_back_ios_new, size: 18),
-                        onPressed: widget.onBack,
+                      Row(
+                        children: [
+                          IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            icon: const Icon(Icons.arrow_back_ios_new, size: 18),
+                            onPressed: widget.onBack,
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            'Notifications',
+                            style: AppTypography.serif(
+                              fontSize: 22,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      Text(
-                        'Notifications',
-                        style: AppTypography.serif(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.textPrimary,
+                      TextButton(
+                        onPressed: _viewModel.markAllRead,
+                        child: Text(
+                          'Mark all read',
+                          style: AppTypography.sans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.primary,
+                          ),
                         ),
                       ),
                     ],
                   ),
-                  TextButton(
-                    onPressed: _markAllAsRead,
-                    child: Text(
-                      'Mark all read',
-                      style: AppTypography.sans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.primary,
-                      ),
-                    ),
+                  const SizedBox(height: 16),
+                  Expanded(
+                    child: _viewModel.isLoading
+                        ? const Center(
+                            child: CircularProgressIndicator(
+                              color: AppColors.primary,
+                            ),
+                          )
+                        : _viewModel.hasError
+                            ? Center(
+                                child: Text(
+                                  'Unable to load notifications right now.',
+                                  style: AppTypography.sans(
+                                    fontSize: 13,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              )
+                            : all.isEmpty
+                                ? Center(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.notifications_none_outlined,
+                                          size: 46,
+                                          color: AppColors.textMuted,
+                                        ),
+                                        const SizedBox(height: 10),
+                                        Text(
+                                          'No notifications yet',
+                                          style: AppTypography.serif(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.textPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'Order updates, custom quotes, and vendor alerts will appear here.',
+                                          textAlign: TextAlign.center,
+                                          style: AppTypography.sans(
+                                            fontSize: 12,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : ListView(
+                                    children: [
+                                      if (todayList.isNotEmpty) ...[
+                                        Text(
+                                          'Today',
+                                          style: AppTypography.sans(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.textMuted,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        ...todayList.map(_buildNotificationCard),
+                                        const SizedBox(height: 20),
+                                      ],
+                                      if (earlierList.isNotEmpty) ...[
+                                        Text(
+                                          'Earlier',
+                                          style: AppTypography.sans(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.textMuted,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        ...earlierList
+                                            .map(_buildNotificationCard),
+                                      ],
+                                    ],
+                                  ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 16),
-              Expanded(
-                child: StreamBuilder<List<AppNotificationRecord>>(
-                  stream: _notifStream,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting &&
-                        !snapshot.hasData) {
-                      return const Center(
-                        child: CircularProgressIndicator(
-                          color: AppColors.primary,
-                        ),
-                      );
-                    }
-                    if (snapshot.hasError) {
-                      return Center(
-                        child: Text(
-                          'Unable to load notifications right now.',
-                          style: AppTypography.sans(
-                            fontSize: 13,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      );
-                    }
-
-                    final all = snapshot.data ?? const [];
-                    if (all.isEmpty) {
-                      return Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.notifications_none_outlined,
-                              size: 46,
-                              color: AppColors.textMuted,
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              'No notifications yet',
-                              style: AppTypography.serif(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.textPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Order updates, custom quotes, and vendor alerts will appear here.',
-                              textAlign: TextAlign.center,
-                              style: AppTypography.sans(
-                                fontSize: 12,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }
-
-                    final now = DateTime.now();
-                    final todayList = all.where((n) {
-                      if (n.createdAt == null) return true;
-                      return now.difference(n.createdAt!).inHours < 24;
-                    }).toList();
-                    final earlierList = all.where((n) {
-                      if (n.createdAt == null) return false;
-                      return now.difference(n.createdAt!).inHours >= 24;
-                    }).toList();
-
-                    return ListView(
-                      children: [
-                        if (todayList.isNotEmpty) ...[
-                          Text(
-                            'Today',
-                            style: AppTypography.sans(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textMuted,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          ...todayList.map(_buildNotificationCard),
-                          const SizedBox(height: 20),
-                        ],
-                        if (earlierList.isNotEmpty) ...[
-                          Text(
-                            'Earlier',
-                            style: AppTypography.sans(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textMuted,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          ...earlierList.map(_buildNotificationCard),
-                        ],
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ],
+              );
+            },
           ),
         ),
       ),
@@ -219,7 +215,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     return GestureDetector(
       onTap: () {
         if (!item.isRead) {
-          _service.markNotificationRead(_resolvedUid, item.id);
+          _viewModel.markRead(item.id);
         }
       },
       child: Container(

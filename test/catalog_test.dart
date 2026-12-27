@@ -131,6 +131,15 @@ class InMemoryCatalogStore implements CatalogStore {
   }
 
   @override
+  Future<void> updateProductFields(
+    String productId,
+    Map<String, dynamic> data,
+  ) async {
+    products[productId]?.addAll(data);
+    _productChanges.add(null);
+  }
+
+  @override
   Future<void> deleteProductAndSteps(String productId) async {
     products.remove(productId);
     stepsByProduct.remove(productId);

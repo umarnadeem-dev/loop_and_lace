@@ -5,6 +5,7 @@ import '../../models/marketplace_models.dart';
 import '../../services/auth_service.dart';
 import '../../services/engagement_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_account_viewmodels.dart';
 import '../../widgets/crochet_image.dart';
 
 class CustomOrdersListScreen extends StatefulWidget {
@@ -30,8 +31,7 @@ class CustomOrdersListScreen extends StatefulWidget {
 }
 
 class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
-  late Stream<List<CustomOrderRecord>> _requestsStream;
-  bool _isUpdating = false;
+  late final CustomOrdersListViewModel _viewModel;
 
   EngagementService get _service =>
       widget.engagementService ?? EngagementService.instance;
@@ -42,17 +42,12 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
   @override
   void initState() {
     super.initState();
-    _requestsStream = _buildStream();
-  }
-
-  Stream<List<CustomOrderRecord>> _buildStream() {
-    if (widget.isVendorView) {
-      return _service.watchVendorCustomRequests(
-        vendorId: _resolvedUid,
-        studioName: widget.studioName,
-      );
-    }
-    return _service.watchCustomerCustomRequests(_resolvedUid);
+    _viewModel = CustomOrdersListViewModel(
+      uid: _resolvedUid,
+      isVendorView: widget.isVendorView,
+      studioName: widget.studioName,
+      engagementService: _service,
+    );
   }
 
   @override
@@ -60,9 +55,20 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.uid != widget.uid ||
         oldWidget.isVendorView != widget.isVendorView ||
+        oldWidget.studioName != widget.studioName ||
         oldWidget.engagementService != widget.engagementService) {
-      _requestsStream = _buildStream();
+      _viewModel.updateScope(
+        uid: _resolvedUid,
+        isVendorView: widget.isVendorView,
+        studioName: widget.studioName,
+      );
     }
+  }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
   Future<void> _sendQuoteDialog(CustomOrderRecord req) async {
@@ -74,57 +80,68 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
     );
 
     if (quoted == null || !mounted) return;
-    setState(() => _isUpdating = true);
-    try {
-      await _service.sendCustomQuote(
-        request: req,
-        vendorId: _resolvedUid,
-        makerName: widget.studioName ?? 'Sage Studio',
-        quotedPrice: quoted,
-      );
-      if (!mounted) return;
+    final err = await _viewModel.sendQuote(req, quoted);
+    if (!mounted) return;
+    if (err != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Quote of Rs $quoted sent to ${req.customerName}!'),
-          backgroundColor: AppColors.sage,
-        ),
-      );
-    } on EngagementException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
+          content: Text(err),
           backgroundColor: const Color(0xFFD32F2F),
         ),
       );
-    } finally {
-      if (mounted) setState(() => _isUpdating = false);
+      return;
     }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Quote of Rs $quoted sent to ${req.customerName}!'),
+        backgroundColor: AppColors.sage,
+      ),
+    );
   }
 
   Future<void> _acceptQuote(CustomOrderRecord req) async {
-    setState(() => _isUpdating = true);
-    try {
-      await _service.acceptCustomQuote(req);
-      if (!mounted) return;
+    final err = await _viewModel.acceptQuote(req);
+    if (!mounted) return;
+    if (err != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'Quote accepted! ${req.makerName} has commenced crafting your piece.',
-          ),
-          backgroundColor: AppColors.sage,
-        ),
-      );
-    } on EngagementException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
+          content: Text(err),
           backgroundColor: const Color(0xFFD32F2F),
         ),
       );
-    } finally {
-      if (mounted) setState(() => _isUpdating = false);
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Quote accepted! ${req.makerName} has commenced crafting your piece.',
+        ),
+        backgroundColor: AppColors.sage,
+      ),
+    );
+  }
+
+  Future<void> _cancelRequest(CustomOrderRecord req) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Cancel Request'),
+        content: Text('Cancel your request for "${req.title}"?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep it'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Cancel request'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await _updateStatus(req, CustomRequestStatus.declined);
     }
   }
 
@@ -132,30 +149,23 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
     CustomOrderRecord req,
     CustomRequestStatus status,
   ) async {
-    setState(() => _isUpdating = true);
-    try {
-      await _service.updateCustomRequestStatus(
-        requestId: req.id,
-        status: status,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Custom order status updated!'),
-          backgroundColor: AppColors.sage,
-        ),
-      );
-    } on EngagementException catch (e) {
-      if (!mounted) return;
+    final err = await _viewModel.updateStatus(req, status);
+    if (!mounted) return;
+    if (err != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(e.message),
+          content: Text(err),
           backgroundColor: const Color(0xFFD32F2F),
         ),
       );
-    } finally {
-      if (mounted) setState(() => _isUpdating = false);
+      return;
     }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Custom order status updated!'),
+        backgroundColor: AppColors.sage,
+      ),
+    );
   }
 
   @override
@@ -186,137 +196,139 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
         centerTitle: false,
       ),
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: AppColors.blush.withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: AppColors.primaryLight.withValues(alpha: 0.4),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.auto_awesome,
-                      color: AppColors.primary,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        widget.isVendorView
-                            ? 'Review bespoke customer requests, send tailored PKR quotes, and update crafting progress.'
-                            : 'Artisans will review your size & yarn requests and send a customized quote.',
-                        style: AppTypography.sans(
-                          fontSize: 12,
-                          color: AppColors.primaryDark,
-                          height: 1.3,
-                        ),
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final requests = _viewModel.requests;
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.blush.withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: AppColors.primaryLight.withValues(alpha: 0.4),
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-              if (_isUpdating) ...[
-                const LinearProgressIndicator(
-                  color: AppColors.primary,
-                  backgroundColor: AppColors.blush,
-                ),
-                const SizedBox(height: 10),
-              ],
-              Expanded(
-                child: StreamBuilder<List<CustomOrderRecord>>(
-                  stream: _requestsStream,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting &&
-                        !snapshot.hasData) {
-                      return const Center(
-                        child: CircularProgressIndicator(
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.auto_awesome,
                           color: AppColors.primary,
+                          size: 20,
                         ),
-                      );
-                    }
-                    if (snapshot.hasError) {
-                      return Center(
-                        child: Text(
-                          'Unable to load custom order requests right now.',
-                          style: AppTypography.sans(
-                            fontSize: 13,
-                            color: AppColors.textSecondary,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            widget.isVendorView
+                                ? 'Review bespoke customer requests, send tailored PKR quotes, and update crafting progress.'
+                                : 'Artisans will review your size & yarn requests and send a customized quote.',
+                            style: AppTypography.sans(
+                              fontSize: 12,
+                              color: AppColors.primaryDark,
+                              height: 1.3,
+                            ),
                           ),
                         ),
-                      );
-                    }
-
-                    final requests = snapshot.data ?? const [];
-                    if (requests.isEmpty) {
-                      return Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(
-                              Icons.design_services_outlined,
-                              size: 48,
-                              color: AppColors.textMuted,
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  if (_viewModel.isUpdating) ...[
+                    const LinearProgressIndicator(
+                      color: AppColors.primary,
+                      backgroundColor: AppColors.blush,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  Expanded(
+                    child: Builder(
+                      builder: (context) {
+                        if (_viewModel.isLoading) {
+                          return const Center(
+                            child: CircularProgressIndicator(
+                              color: AppColors.primary,
                             ),
-                            const SizedBox(height: 12),
-                            Text(
-                              'No custom requests yet',
-                              style: AppTypography.serif(
-                                fontSize: 16,
-                                color: AppColors.textPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              widget.isVendorView
-                                  ? 'New customer custom requests will appear here.'
-                                  : 'Describe your dream crochet piece to our makers!',
+                          );
+                        }
+                        if (_viewModel.hasError) {
+                          return Center(
+                            child: Text(
+                              'Unable to load custom order requests right now.',
                               style: AppTypography.sans(
-                                fontSize: 12,
+                                fontSize: 13,
                                 color: AppColors.textSecondary,
                               ),
                             ),
-                          ],
-                        ),
-                      );
-                    }
+                          );
+                        }
+                        if (requests.isEmpty) {
+                          return Center(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const Icon(
+                                  Icons.design_services_outlined,
+                                  size: 48,
+                                  color: AppColors.textMuted,
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'No custom requests yet',
+                                  style: AppTypography.serif(
+                                    fontSize: 16,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  widget.isVendorView
+                                      ? 'New customer custom requests will appear here.'
+                                      : 'Describe your dream crochet piece to our makers!',
+                                  style: AppTypography.sans(
+                                    fontSize: 12,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
 
-                    return ListView.builder(
-                      itemCount: requests.length,
-                      itemBuilder: (context, index) =>
-                          _buildCustomRequestCard(requests[index]),
-                    );
-                  },
-                ),
-              ),
-              if (!widget.isVendorView) ...[
-                SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton.icon(
-                    onPressed: widget.onNewCustomOrderTap,
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Start New Custom Order'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
+                        return ListView.builder(
+                          itemCount: requests.length,
+                          itemBuilder: (context, index) =>
+                              _buildCustomRequestCard(requests[index]),
+                        );
+                      },
                     ),
                   ),
-                ),
-                const SizedBox(height: 10),
-              ],
-            ],
-          ),
+                  if (!widget.isVendorView) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton.icon(
+                        onPressed: widget.onNewCustomOrderTap,
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('Start New Custom Order'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                ],
+              ),
+            );
+          },
         ),
       ),
     );
@@ -472,9 +484,32 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
                 ],
               ),
               if (!widget.isVendorView &&
+                  req.status == CustomRequestStatus.reviewing)
+                OutlinedButton(
+                  onPressed:
+                      _viewModel.isUpdating ? null : () => _cancelRequest(req),
+                  child: const Text('Cancel Request'),
+                )
+              else if (!widget.isVendorView &&
                   req.status == CustomRequestStatus.quoteSent)
+                Row(children: [
+                OutlinedButton(
+                  onPressed: _viewModel.isUpdating
+                      ? null
+                      : () => _updateStatus(req, CustomRequestStatus.declined),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    minimumSize: Size.zero,
+                  ),
+                  child: const Text('Decline'),
+                ),
+                const SizedBox(width: 8),
                 ElevatedButton(
-                  onPressed: _isUpdating ? null : () => _acceptQuote(req),
+                  onPressed:
+                      _viewModel.isUpdating ? null : () => _acceptQuote(req),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.sage,
                     padding: const EdgeInsets.symmetric(
@@ -490,13 +525,16 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                )
+                ),
+                ])
               else if (widget.isVendorView &&
                   req.status == CustomRequestStatus.reviewing)
                 Row(
                   children: [
-                    OutlinedButton(
-                      onPressed: _isUpdating
+                    // An open request belongs to every studio, so one studio
+                    // must not decline it for the others.
+                    if (req.vendorId.isNotEmpty) OutlinedButton(
+                      onPressed: _viewModel.isUpdating
                           ? null
                           : () => _updateStatus(
                                 req,
@@ -513,7 +551,9 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
                     ),
                     const SizedBox(width: 8),
                     ElevatedButton(
-                      onPressed: _isUpdating ? null : () => _sendQuoteDialog(req),
+                      onPressed: _viewModel.isUpdating
+                          ? null
+                          : () => _sendQuoteDialog(req),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.primary,
                         padding: const EdgeInsets.symmetric(
@@ -529,7 +569,7 @@ class _CustomOrdersListScreenState extends State<CustomOrdersListScreen> {
               else if (widget.isVendorView &&
                   req.status == CustomRequestStatus.inProgress)
                 ElevatedButton(
-                  onPressed: _isUpdating
+                  onPressed: _viewModel.isUpdating
                       ? null
                       : () => _updateStatus(req, CustomRequestStatus.completed),
                   style: ElevatedButton.styleFrom(

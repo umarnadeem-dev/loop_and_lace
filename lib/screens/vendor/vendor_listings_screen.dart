@@ -4,6 +4,7 @@ import '../../models/catalog_models.dart';
 import '../../services/auth_service.dart';
 import '../../services/catalog_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/vendor_viewmodels.dart';
 import '../../widgets/crochet_image.dart';
 import 'new_listing_screen.dart';
 
@@ -28,13 +29,7 @@ class VendorListingsScreen extends StatefulWidget {
 }
 
 class _VendorListingsScreenState extends State<VendorListingsScreen> {
-  String _selectedTab = 'All';
-  final List<String> _tabs = ['All', 'Physical Items', 'Digital Patterns'];
-  late Stream<List<CatalogListing>> _listingsStream;
-  bool _isDeleting = false;
-
-  CatalogService get _catalogService =>
-      widget.catalogService ?? CatalogService.instance;
+  late final VendorListingsViewModel _viewModel;
 
   String get _resolvedVendorId => widget.vendorId?.trim().isNotEmpty == true
       ? widget.vendorId!.trim()
@@ -47,18 +42,22 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
   @override
   void initState() {
     super.initState();
-    _listingsStream =
-        _catalogService.watchListings(vendorId: _resolvedVendorId);
+    _viewModel = VendorListingsViewModel(
+      vendorId: _resolvedVendorId,
+      catalogService: widget.catalogService,
+    );
   }
 
   @override
   void didUpdateWidget(covariant VendorListingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.vendorId != widget.vendorId ||
-        oldWidget.catalogService != widget.catalogService) {
-      _listingsStream =
-          _catalogService.watchListings(vendorId: _resolvedVendorId);
-    }
+    _viewModel.updateVendorId(_resolvedVendorId);
+  }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
   void _openEditListing(CatalogListing item) {
@@ -69,10 +68,27 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
           vendorId: _resolvedVendorId,
           studioName: _resolvedStudioName,
           existingListing: item,
-          catalogService: _catalogService,
+          catalogService: _viewModel.catalogService,
           onBack: () => Navigator.pop(ctx),
           onPublish: () => Navigator.pop(ctx),
         ),
+      ),
+    );
+  }
+
+  Future<void> _toggleVisibility(CatalogListing item) async {
+    final error = await _viewModel.toggleVisibility(item);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          error ??
+              (item.isActive
+                  ? '${item.title} is now hidden from customers.'
+                  : '${item.title} is on sale again.'),
+        ),
+        backgroundColor:
+            error == null ? AppColors.sage : const Color(0xFFD32F2F),
       ),
     );
   }
@@ -130,200 +146,178 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
 
     if (confirmed != true || !mounted) return;
 
-    setState(() => _isDeleting = true);
-    try {
-      await _catalogService.deleteListing(
-        vendorId: _resolvedVendorId,
-        listing: item,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Listing deleted successfully!'),
-          backgroundColor: AppColors.sage,
-        ),
-      );
-    } on CatalogException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: const Color(0xFFD32F2F),
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _isDeleting = false);
-      }
-    }
+    final error = await _viewModel.deleteListing(item);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(error ?? 'Listing deleted successfully!'),
+        backgroundColor:
+            error == null ? AppColors.sage : const Color(0xFFD32F2F),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: AppColors.background,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(
-            Icons.arrow_back_ios_new,
-            size: 18,
-            color: AppColors.textPrimary,
-          ),
-          onPressed: widget.onBack,
-        ),
-        title: Text(
-          'My Listings & Catalog',
-          style: AppTypography.serif(
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-            color: AppColors.textPrimary,
-          ),
-        ),
-        centerTitle: false,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.add, color: AppColors.primary),
-            onPressed: _isDeleting ? null : widget.onNewListingTap,
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Filter Chips
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: _tabs.map((tab) {
-                    final isSel = _selectedTab == tab;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8.0),
-                      child: ChoiceChip(
-                        label: Text(tab),
-                        selected: isSel,
-                        onSelected: (val) {
-                          if (val) setState(() => _selectedTab = tab);
-                        },
-                        backgroundColor: AppColors.surface,
-                        selectedColor: AppColors.primary,
-                        labelStyle: AppTypography.sans(
-                          fontSize: 12,
-                          fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
-                          color: isSel ? Colors.white : AppColors.textPrimary,
-                        ),
-                        showCheckmark: false,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          side: BorderSide(
-                            color: isSel
-                                ? AppColors.primary
-                                : AppColors.borderLight,
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
+    return ListenableBuilder(
+      listenable: _viewModel,
+      builder: (context, _) {
+        final isDeleting = _viewModel.isDeleting;
+        final filteredItems = _viewModel.filteredListings;
+        final selectedTab = _viewModel.selectedTab;
+
+        return Scaffold(
+          backgroundColor: AppColors.background,
+          appBar: AppBar(
+            backgroundColor: AppColors.background,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(
+                Icons.arrow_back_ios_new,
+                size: 18,
+                color: AppColors.textPrimary,
               ),
-              const SizedBox(height: 12),
-
-              if (_isDeleting) ...[
-                const LinearProgressIndicator(
-                  color: AppColors.primary,
-                  backgroundColor: AppColors.blush,
-                ),
-                const SizedBox(height: 10),
-              ],
-
-              Expanded(
-                child: StreamBuilder<List<CatalogListing>>(
-                  stream: _listingsStream,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting &&
-                        !snapshot.hasData) {
-                      return const Center(
-                        child: CircularProgressIndicator(
-                          color: AppColors.primary,
-                        ),
-                      );
-                    }
-
-                    if (snapshot.hasError) {
-                      return Center(
-                        child: Text(
-                          'Unable to load your listings right now.',
-                          textAlign: TextAlign.center,
-                          style: AppTypography.sans(
-                            fontSize: 13,
-                            color: AppColors.textSecondary,
+              onPressed: widget.onBack,
+            ),
+            title: Text(
+              'My Listings & Catalog',
+              style: AppTypography.serif(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            centerTitle: false,
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.add, color: AppColors.primary),
+                onPressed: isDeleting ? null : widget.onNewListingTap,
+              ),
+            ],
+          ),
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Filter Chips
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: VendorListingsViewModel.tabs.map((tab) {
+                        final isSel = selectedTab == tab;
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 8.0),
+                          child: ChoiceChip(
+                            label: Text(tab),
+                            selected: isSel,
+                            onSelected: (val) {
+                              if (val) _viewModel.selectTab(tab);
+                            },
+                            backgroundColor: AppColors.surface,
+                            selectedColor: AppColors.primary,
+                            labelStyle: AppTypography.sans(
+                              fontSize: 12,
+                              fontWeight:
+                                  isSel ? FontWeight.bold : FontWeight.w500,
+                              color:
+                                  isSel ? Colors.white : AppColors.textPrimary,
+                            ),
+                            showCheckmark: false,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                              side: BorderSide(
+                                color: isSel
+                                    ? AppColors.primary
+                                    : AppColors.borderLight,
+                              ),
+                            ),
                           ),
-                        ),
-                      );
-                    }
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
 
-                    final allItems = snapshot.data ?? const [];
-                    final filteredItems = allItems.where((i) {
-                      if (_selectedTab == 'Physical Items') return !i.isPattern;
-                      if (_selectedTab == 'Digital Patterns') {
-                        return i.isPattern;
-                      }
-                      return true;
-                    }).toList();
+                  if (isDeleting) ...[
+                    const LinearProgressIndicator(
+                      color: AppColors.primary,
+                      backgroundColor: AppColors.blush,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
 
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${filteredItems.length} active items in $_resolvedStudioName catalog',
-                          style: AppTypography.sans(
-                            fontSize: 12,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Expanded(
-                          child: filteredItems.isEmpty
-                              ? Center(
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(24),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          Icons.inventory_2_outlined,
-                                          size: 42,
-                                          color: AppColors.textMuted,
-                                        ),
-                                        const SizedBox(height: 10),
-                                        Text(
-                                          allItems.isEmpty
-                                              ? 'No listings published yet'
-                                              : 'No listings in "$_selectedTab"',
-                                          style: AppTypography.serif(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.bold,
-                                            color: AppColors.textPrimary,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          'Tap "+ Create New Listing" below to publish your first product or crochet pattern.',
-                                          textAlign: TextAlign.center,
-                                          style: AppTypography.sans(
-                                            fontSize: 12,
-                                            color: AppColors.textSecondary,
-                                          ),
-                                        ),
-                                      ],
+                  Expanded(
+                    child: _viewModel.isLoading
+                        ? const Center(
+                            child: CircularProgressIndicator(
+                              color: AppColors.primary,
+                            ),
+                          )
+                        : _viewModel.hasError
+                            ? Center(
+                                child: Text(
+                                  'Unable to load your listings right now.',
+                                  textAlign: TextAlign.center,
+                                  style: AppTypography.sans(
+                                    fontSize: 13,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${filteredItems.length} ${filteredItems.length == 1 ? 'item' : 'items'} in $_resolvedStudioName catalog',
+                                    style: AppTypography.sans(
+                                      fontSize: 12,
+                                      color: AppColors.textSecondary,
                                     ),
                                   ),
-                                )
-                              : ListView.builder(
+                                  const SizedBox(height: 12),
+                                  Expanded(
+                                    child: filteredItems.isEmpty
+                                        ? Center(
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(24),
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  const Icon(
+                                                    Icons.inventory_2_outlined,
+                                                    size: 42,
+                                                    color: AppColors.textMuted,
+                                                  ),
+                                                  const SizedBox(height: 10),
+                                                  Text(
+                                                    !_viewModel.hasAnyListings
+                                                        ? 'No listings published yet'
+                                                        : 'No listings in "$selectedTab"',
+                                                    style: AppTypography.serif(
+                                                      fontSize: 16,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color:
+                                                          AppColors.textPrimary,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 6),
+                                                  Text(
+                                                    'Tap "+ Create New Listing" below to publish your first product or crochet pattern.',
+                                                    textAlign: TextAlign.center,
+                                                    style: AppTypography.sans(
+                                                      fontSize: 12,
+                                                      color: AppColors
+                                                          .textSecondary,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          )
+                                        : ListView.builder(
                                   itemCount: filteredItems.length,
                                   itemBuilder: (context, index) {
                                     final item = filteredItems[index];
@@ -417,6 +411,22 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
                                                     color: AppColors.textMuted,
                                                   ),
                                                 ),
+                                                if (!item.isVisible)
+                                                  Text(
+                                                    item.hiddenByAdmin
+                                                        ? 'Hidden by admin'
+                                                        : item.vendorSuspended
+                                                            ? 'Studio suspended'
+                                                            : 'Hidden from customers',
+                                                    style: AppTypography.sans(
+                                                      fontSize: 10,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color: const Color(
+                                                        0xFFC62828,
+                                                      ),
+                                                    ),
+                                                  ),
                                                 const SizedBox(height: 4),
                                                 Row(
                                                   mainAxisAlignment:
@@ -446,7 +456,9 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
                                                         ),
                                                         const SizedBox(width: 2),
                                                         Text(
-                                                          '${item.rating} (${item.reviewsCount})',
+                                                          item.reviewsCount > 0
+                                                              ? '${item.rating} (${item.reviewsCount})'
+                                                              : 'New',
                                                           style: AppTypography
                                                               .sans(
                                                             fontSize: 11,
@@ -463,13 +475,31 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
                                           ),
                                           const SizedBox(width: 6),
                                           IconButton(
+                                            icon: Icon(
+                                              item.isActive
+                                                  ? Icons
+                                                      .visibility_off_outlined
+                                                  : Icons.visibility_outlined,
+                                              size: 18,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                            tooltip: item.isActive
+                                                ? 'Hide'
+                                                : 'Show',
+                                            onPressed: isDeleting ||
+                                                    item.hiddenByAdmin
+                                                ? null
+                                                : () =>
+                                                    _toggleVisibility(item),
+                                          ),
+                                          IconButton(
                                             icon: const Icon(
                                               Icons.edit_outlined,
                                               size: 18,
                                               color: AppColors.primary,
                                             ),
                                             tooltip: 'Edit',
-                                            onPressed: _isDeleting
+                                            onPressed: isDeleting
                                                 ? null
                                                 : () => _openEditListing(item),
                                           ),
@@ -480,7 +510,7 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
                                               color: Color(0xFFD32F2F),
                                             ),
                                             tooltip: 'Delete',
-                                            onPressed: _isDeleting
+                                            onPressed: isDeleting
                                                 ? null
                                                 : () =>
                                                     _confirmAndDelete(item),
@@ -492,9 +522,7 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
                                 ),
                         ),
                       ],
-                    );
-                  },
-                ),
+                    ),
               ),
 
               const SizedBox(height: 8),
@@ -502,7 +530,7 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
                 width: double.infinity,
                 height: 50,
                 child: ElevatedButton.icon(
-                  onPressed: _isDeleting ? null : widget.onNewListingTap,
+                  onPressed: isDeleting ? null : widget.onNewListingTap,
                   icon: const Icon(Icons.add, size: 18),
                   label: const Text('+ Create New Listing'),
                   style: ElevatedButton.styleFrom(
@@ -518,6 +546,8 @@ class _VendorListingsScreenState extends State<VendorListingsScreen> {
           ),
         ),
       ),
+    );
+      },
     );
   }
 }

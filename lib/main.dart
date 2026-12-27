@@ -9,10 +9,9 @@ import 'models/app_models.dart';
 import 'models/marketplace_models.dart';
 import 'models/user_profile.dart';
 import 'services/auth_service.dart';
-import 'services/cart_wishlist_service.dart';
-import 'services/catalog_service.dart';
 import 'services/firebase_initializer.dart';
 import 'services/user_profile_service.dart';
+import 'viewmodels/shell_viewmodels.dart';
 
 // Screen imports
 import 'screens/auth/auth_gate.dart';
@@ -39,6 +38,8 @@ import 'screens/vendor/vendor_dashboard_screen.dart';
 import 'screens/vendor/new_listing_screen.dart';
 import 'screens/vendor/vendor_orders_screen.dart';
 import 'screens/vendor/vendor_listings_screen.dart';
+import 'screens/vendor/studio_profile_screen.dart';
+import 'screens/admin/admin_management_screens.dart';
 import 'screens/admin/admin_panel_screen.dart';
 import 'screens/admin/vendor_management_screen.dart';
 
@@ -147,6 +148,72 @@ Future<void> performAppSignOut({
   }
 }
 
+void _pushCustomerApp(
+  BuildContext context,
+  User? user,
+  UserProfile? profile,
+  AuthService authService,
+  UserProfileService userProfileService,
+  VoidCallback? onSignedOut,
+  int tab,
+) {
+  Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => CustomerMainShell(
+        initialTabIndex: tab,
+        user: user,
+        userProfile: profile,
+        authService: authService,
+        userProfileService: userProfileService,
+        onSignedOut: onSignedOut,
+      ),
+    ),
+  );
+}
+
+/// Profile editor of vendors and admins.
+void _pushEditProfile(
+  BuildContext context, {
+  required UserProfile? profile,
+  required String name,
+  required String? photoUrl,
+  required Future<void> Function({
+    required String name,
+    required String bio,
+    required String city,
+    required String phone,
+    required String skillLevel,
+    required String favoriteCategory,
+    String? photoUrl,
+  }) onSave,
+}) {
+  Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (context) => EditProfileScreen(
+        initialName: name,
+        initialBio: profile?.bio ?? '',
+        initialCity: profile?.city ?? 'Lahore',
+        initialPhone: profile?.phone ?? '',
+        initialSkillLevel: profile?.skillLevel ?? 'Beginner',
+        initialFavoriteCategory: profile?.favoriteCategory ?? 'Amigurumi',
+        initialPhotoUrl: photoUrl,
+        onBack: () => Navigator.pop(context),
+        onSave: (name, bio, city, phone, skill, category, photo) => onSave(
+          name: name,
+          bio: bio,
+          city: city,
+          phone: phone,
+          skillLevel: skill,
+          favoriteCategory: category,
+          photoUrl: photo,
+        ),
+      ),
+    ),
+  );
+}
+
 /// Main Customer Experience Shell
 /// Contains the primary bottom navigation: Home, Patterns, Cart, Me
 class CustomerMainShell extends StatefulWidget {
@@ -172,46 +239,18 @@ class CustomerMainShell extends StatefulWidget {
 }
 
 class _CustomerMainShellState extends State<CustomerMainShell> {
-  late int _currentTabIndex;
-
-  // Customer profile state (synced from Firestore UserProfile)
-  late String _customerName;
-  late String _customerBio;
-  late String _customerCity;
-  late String _customerPhone;
-  late String _skillLevel;
-  late String _favCategory;
-
-  AuthService get _authService => widget.authService ?? AuthService.instance;
-  UserProfileService get _userProfileService =>
-      widget.userProfileService ?? UserProfileService.instance;
-  AppRole get _userRole => widget.userProfile?.role ?? AppRole.customer;
-
-  void _syncProfileState() {
-    final p = widget.userProfile;
-    if (p != null) {
-      _customerName = p.displayNameOrEmail;
-      _customerBio = p.bio;
-      _customerCity = p.city;
-      _customerPhone = p.phone;
-      _skillLevel = p.skillLevel;
-      _favCategory = p.favoriteCategory;
-    } else {
-      _customerName = AuthService.displayNameOrEmail(widget.user);
-      _customerBio = 'Crochet lover';
-      _customerCity = 'Lahore';
-      _customerPhone = '';
-      _skillLevel = 'Beginner';
-      _favCategory = 'Amigurumi';
-    }
-  }
+  late final CustomerShellViewModel _viewModel;
 
   @override
   void initState() {
     super.initState();
-    _currentTabIndex = widget.initialTabIndex;
-    _syncProfileState();
-    CatalogService.instance.seedInitialCatalogIfNeeded();
+    _viewModel = CustomerShellViewModel(
+      initialTabIndex: widget.initialTabIndex,
+      user: widget.user,
+      userProfile: widget.userProfile,
+      authService: widget.authService,
+      userProfileService: widget.userProfileService,
+    );
   }
 
   @override
@@ -225,33 +264,27 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
         widget.userProfile?.city != oldWidget.userProfile?.city ||
         widget.userProfile?.phone != oldWidget.userProfile?.phone ||
         widget.userProfile?.role != oldWidget.userProfile?.role ||
+        widget.userProfile?.photoUrl != oldWidget.userProfile?.photoUrl ||
         widget.userProfile?.skillLevel != oldWidget.userProfile?.skillLevel ||
         widget.userProfile?.favoriteCategory !=
             oldWidget.userProfile?.favoriteCategory) {
-      _syncProfileState();
+      _viewModel.updateUserContext(
+        user: widget.user,
+        userProfile: widget.userProfile,
+      );
     }
   }
 
-  String get _homeGreetingName {
-    final trimmed = _customerName.trim();
-    if (trimmed.isEmpty) {
-      return AuthService.greetingLabel(widget.user);
-    }
-    if (trimmed.contains('@')) {
-      return trimmed;
-    }
-    return trimmed.split(RegExp(r'\s+')).first;
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
-  String get _uid => widget.user?.uid ?? widget.userProfile?.uid ?? '';
-  String get _customerEmail =>
-      widget.user?.email ?? widget.userProfile?.email ?? '';
+  String get _uid => _viewModel.uid;
+  String get _customerEmail => _viewModel.customerEmail;
 
-  void _navigateToTab(int index) {
-    setState(() {
-      _currentTabIndex = index;
-    });
-  }
+  void _navigateToTab(int index) => _viewModel.setTab(index);
 
   void _openNotifications() {
     Navigator.push(
@@ -271,7 +304,7 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
       MaterialPageRoute(
         builder: (context) => CustomOrderScreen(
           uid: _uid,
-          customerName: _customerName,
+          customerName: _viewModel.customerName,
           targetMakerName: targetMakerName,
           targetVendorId: targetVendorId,
           onBack: () => Navigator.pop(context),
@@ -281,15 +314,19 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
     );
   }
 
-  void _openVendorProfile(String makerName) {
+  void _openVendorProfile(String makerName, {String vendorId = ''}) {
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => VendorProfileViewScreen(
           vendorName: makerName,
+          vendorId: vendorId,
           onBack: () => Navigator.pop(context),
           onProductTap: (product) => _openProductDetail(product),
-          onRequestCustomTap: () => _openCustomOrder(targetMakerName: makerName),
+          onRequestCustomTap: (targetVendorId) => _openCustomOrder(
+            targetMakerName: makerName,
+            targetVendorId: targetVendorId,
+          ),
         ),
       ),
     );
@@ -304,7 +341,8 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
           product: product,
           initialStep: 1,
           onBack: () => Navigator.pop(context),
-          onMakerTap: (maker) => _openVendorProfile(maker),
+          onMakerTap: (maker) =>
+              _openVendorProfile(maker, vendorId: product.vendorId),
           onAddToCart: () {
             Navigator.pop(context);
             _navigateToTab(2); // Go to Cart
@@ -323,7 +361,10 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
           orderRecord: orderRecord,
           onBack: () => Navigator.pop(context),
           onRateOrder: () => _openWriteReviewForOrder(orderRecord),
-          onChatWithMaker: () => _openVendorProfile(orderRecord.primaryMaker),
+          onChatWithMaker: () => _openVendorProfile(
+            orderRecord.primaryMaker,
+            vendorId: orderRecord.primaryVendorId,
+          ),
         ),
       ),
     );
@@ -337,7 +378,7 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
       MaterialPageRoute(
         builder: (context) => WriteReviewScreen(
           uid: _uid,
-          customerName: _customerName,
+          customerName: _viewModel.customerName,
           productId: firstItem?.productId ?? '',
           vendorId: orderRecord.primaryVendorId,
           productTitle: firstItem?.title ?? orderRecord.orderNumber,
@@ -383,10 +424,10 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
       context,
       MaterialPageRoute(
         builder: (context) => AddressListScreen(
-          uid: widget.user?.uid ?? widget.userProfile?.uid,
-          initialRecipientName: _customerName,
-          initialPhone: _customerPhone,
-          initialCity: _customerCity,
+          uid: _uid.isNotEmpty ? _uid : null,
+          initialRecipientName: _viewModel.customerName,
+          initialPhone: _viewModel.customerPhone,
+          initialCity: _viewModel.customerCity,
           onBack: () => Navigator.pop(context),
         ),
       ),
@@ -411,37 +452,25 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
       context,
       MaterialPageRoute(
         builder: (context) => EditProfileScreen(
-          initialName: _customerName,
-          initialBio: _customerBio,
-          initialCity: _customerCity,
-          initialPhone: _customerPhone,
-          initialSkillLevel: _skillLevel,
-          initialFavoriteCategory: _favCategory,
+          initialName: _viewModel.customerName,
+          initialBio: _viewModel.customerBio,
+          initialCity: _viewModel.customerCity,
+          initialPhone: _viewModel.customerPhone,
+          initialSkillLevel: _viewModel.skillLevel,
+          initialFavoriteCategory: _viewModel.favCategory,
+          initialPhotoUrl: _viewModel.photoUrl,
           onBack: () => Navigator.pop(context),
-          onSave: (name, bio, city, phone, skillLevel, favCategory) async {
-            final uid = widget.user?.uid ?? widget.userProfile?.uid;
-            if (uid != null && uid.isNotEmpty && _userProfileService.isAvailable) {
-              await _userProfileService.updateProfile(
-                uid: uid,
-                name: name,
-                bio: bio,
-                city: city,
-                phone: phone,
-                skillLevel: skillLevel,
-                favoriteCategory: favCategory,
-              );
-            }
-            if (mounted) {
-              setState(() {
-                _customerName = name.isNotEmpty ? name : _customerName;
-                _customerBio = bio;
-                _customerCity = city;
-                _customerPhone = phone;
-                _skillLevel = skillLevel;
-                _favCategory = favCategory;
-              });
-            }
-            await _authService.updateDisplayName(name).catchError((_) {});
+          onSave:
+              (name, bio, city, phone, skillLevel, favCategory, photo) async {
+            await _viewModel.saveEditedProfile(
+              name: name,
+              bio: bio,
+              city: city,
+              phone: phone,
+              skillLevel: skillLevel,
+              favoriteCategory: favCategory,
+              photoUrl: photo,
+            );
           },
         ),
       ),
@@ -449,15 +478,16 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
   }
 
   Future<void> _handleVendorMenuTap(VendorApplication? application) async {
-    if (_userRole == AppRole.vendor || _userRole == AppRole.admin) {
+    if (_viewModel.userRole == AppRole.vendor ||
+        _viewModel.userRole == AppRole.admin) {
       Navigator.push(
         context,
         MaterialPageRoute(
           builder: (context) => VendorMainShell(
             user: widget.user,
             userProfile: widget.userProfile,
-            authService: _authService,
-            userProfileService: _userProfileService,
+            authService: _viewModel.authService,
+            userProfileService: _viewModel.userProfileService,
             onSignedOut: widget.onSignedOut,
           ),
         ),
@@ -489,8 +519,7 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
       return;
     }
 
-    final uid = widget.user?.uid ?? widget.userProfile?.uid;
-    if (uid == null || uid.isEmpty) return;
+    if (_uid.isEmpty) return;
 
     final submitted = await showModalBottomSheet<bool>(
       context: context,
@@ -500,10 +529,10 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) => VendorApplicationSheet(
-        uid: uid,
-        initialName: _customerName,
-        initialCity: _customerCity,
-        userProfileService: _userProfileService,
+        uid: _uid,
+        initialName: _viewModel.customerName,
+        initialCity: _viewModel.customerCity,
+        userProfileService: _viewModel.userProfileService,
       ),
     );
 
@@ -529,12 +558,12 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
         builder: (context) => CheckoutScreen(
           cartItems: cartItems,
           uid: _uid,
-          customerName: _customerName,
+          customerName: _viewModel.customerName,
           customerEmail: _customerEmail,
           initialPaymentMethod: paymentMethod,
-          initialRecipientName: _customerName,
-          initialPhone: _customerPhone,
-          initialCity: _customerCity,
+          initialRecipientName: _viewModel.customerName,
+          initialPhone: _viewModel.customerPhone,
+          initialCity: _viewModel.customerCity,
           onBack: () => Navigator.pop(context),
           onOrderCreated: (OrderRecord createdOrder) {
             Navigator.pushReplacement(
@@ -572,73 +601,60 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
 
   @override
   Widget build(BuildContext context) {
-    final List<Widget> pages = [
-      // Tab 0: Home Screen
-      CustomerHomeScreen(
-        uid: _uid,
-        userName: _homeGreetingName,
-        userEmail: _customerEmail.isNotEmpty ? _customerEmail : null,
-        onProductTap: (product) => _openProductDetail(product),
-        onMakerTap: (maker) => _openVendorProfile(maker),
-        onNotificationsTap: _openNotifications,
-        onExploreBannerTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => CollectionExploreScreen(
-                uid: _uid,
-                onBack: () => Navigator.pop(context),
-                onProductTap: (product) => _openProductDetail(product),
-                onMakerTap: (maker) => _openVendorProfile(maker),
-                onCustomOrderTap: () => _openCustomOrder(),
-              ),
-            ),
-          );
-        },
-        onCustomOrderTap: () => _openCustomOrder(),
-        onSeeAllTrendingTap: () => _navigateToTab(1), // Switch to Patterns tab
-      ),
+    return ListenableBuilder(
+      listenable: _viewModel,
+      builder: (context, _) {
+        final vendorApp = _viewModel.vendorApplication;
+        final List<Widget> pages = [
+          // Tab 0: Home Screen
+          CustomerHomeScreen(
+            uid: _uid,
+            userName: _viewModel.homeGreetingName,
+            userEmail: _customerEmail.isNotEmpty ? _customerEmail : null,
+            onProductTap: (product) => _openProductDetail(product),
+            onMakerTap: (maker) => _openVendorProfile(maker),
+            onNotificationsTap: _openNotifications,
+            onExploreBannerTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => CollectionExploreScreen(
+                    uid: _uid,
+                    onBack: () => Navigator.pop(context),
+                    onProductTap: (product) => _openProductDetail(product),
+                    onMakerTap: (maker) => _openVendorProfile(maker),
+                    onCustomOrderTap: () => _openCustomOrder(),
+                  ),
+                ),
+              );
+            },
+            onCustomOrderTap: () => _openCustomOrder(),
+            onSeeAllTrendingTap: () => _navigateToTab(1),
+          ),
 
-      // Tab 1: Pattern Library
-      PatternLibraryScreen(
-        onPatternSelect: (pattern) => _openProductDetail(pattern),
-        onNotificationTap: _openNotifications,
-      ),
+          // Tab 1: Pattern Library
+          PatternLibraryScreen(
+            onPatternSelect: (pattern) => _openProductDetail(pattern),
+            onNotificationTap: _openNotifications,
+          ),
 
-      // Tab 2: My Cart
-      CartScreen(
-        uid: _uid,
-        onNotificationTap: _openNotifications,
-        onProceedToCheckout: (cartItems) => _openCheckout(cartItems),
-        onProceedToCheckoutWithMethod: (cartItems, paymentMethod) =>
-            _openCheckout(cartItems, paymentMethod: paymentMethod),
-        onPlaceOrder: () {},
-      ),
+          // Tab 2: My Cart
+          CartScreen(
+            uid: _uid,
+            onNotificationTap: _openNotifications,
+            onProceedToCheckout: (cartItems) => _openCheckout(cartItems),
+            onProceedToCheckoutWithMethod: (cartItems, paymentMethod) =>
+                _openCheckout(cartItems, paymentMethod: paymentMethod),
+            onPlaceOrder: () {},
+          ),
 
-      // Tab 3: Profile (Me)
-      StreamBuilder<VendorApplication?>(
-        stream: (widget.user?.uid ?? widget.userProfile?.uid) != null
-            ? _userProfileService.watchVendorApplication(
-                widget.user?.uid ?? widget.userProfile!.uid,
-              )
-            : Stream<VendorApplication?>.value(null),
-        builder: (context, vendorSnap) {
-          final vendorApp = vendorSnap.data;
-          String vendorLabel = 'Become a vendor';
-          if (_userRole == AppRole.vendor || _userRole == AppRole.admin) {
-            vendorLabel = 'Switch to Vendor Studio';
-          } else if (vendorApp != null && vendorApp.isPending) {
-            vendorLabel = 'Vendor application (Pending)';
-          } else if (vendorApp != null && vendorApp.isSuspended) {
-            vendorLabel = 'Vendor status (Suspended)';
-          }
-
-          return CustomerProfileScreen(
-            userName: _customerName,
-            userEmail: widget.user?.email ?? widget.userProfile?.email,
-            userBio: _customerBio,
-            photoUrl: widget.userProfile?.photoUrl ?? widget.user?.photoURL,
-            vendorActionLabel: vendorLabel,
+          // Tab 3: Profile (Me)
+          CustomerProfileScreen(
+            userName: _viewModel.customerName,
+            userEmail: _customerEmail.isNotEmpty ? _customerEmail : null,
+            userBio: _viewModel.customerBio,
+            photoUrl: _viewModel.photoUrl,
+            vendorActionLabel: _viewModel.vendorMenuLabel,
             onMyOrdersTap: _openOrdersTracking,
             onCustomOrdersTap: _openCustomOrdersList,
             onAddressesTap: _openAddresses,
@@ -661,7 +677,7 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
               );
             },
             onBecomeVendorTap: () => _handleVendorMenuTap(vendorApp),
-            onAdminTap: _userRole == AppRole.admin
+            onAdminTap: _viewModel.userRole == AppRole.admin
                 ? () {
                     Navigator.push(
                       context,
@@ -669,8 +685,8 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
                         builder: (context) => AdminMainShell(
                           user: widget.user,
                           userProfile: widget.userProfile,
-                          authService: _authService,
-                          userProfileService: _userProfileService,
+                          authService: _viewModel.authService,
+                          userProfileService: _viewModel.userProfileService,
                           onSignedOut: widget.onSignedOut,
                         ),
                       ),
@@ -679,27 +695,20 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
                 : null,
             onLogoutTap: () => performAppSignOut(
               context: context,
-              authService: _authService,
+              authService: _viewModel.authService,
               onSignedOut: widget.onSignedOut,
             ),
-          );
-        },
-      ),
-    ];
+          ),
+        ];
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      body: IndexedStack(
-        index: _currentTabIndex,
-        children: pages,
-      ),
-      bottomNavigationBar: StreamBuilder<List<CartEntry>>(
-        stream: CartWishlistService.instance.watchCart(_uid),
-        builder: (context, cartSnap) {
-          final cartCount = (cartSnap.data ?? const <CartEntry>[])
-              .fold<int>(0, (sum, entry) => sum + entry.quantity);
-          return CustomBottomNav(
-            currentIndex: _currentTabIndex,
+        return Scaffold(
+          backgroundColor: AppColors.background,
+          body: IndexedStack(
+            index: _viewModel.currentTabIndex,
+            children: pages,
+          ),
+          bottomNavigationBar: CustomBottomNav(
+            currentIndex: _viewModel.currentTabIndex,
             onTap: _navigateToTab,
             items: [
               BottomNavItemData(
@@ -716,7 +725,7 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
                 icon: Icons.shopping_bag_outlined,
                 selectedIcon: Icons.shopping_bag,
                 label: 'Cart',
-                badgeCount: cartCount,
+                badgeCount: _viewModel.cartCount,
               ),
               BottomNavItemData(
                 icon: Icons.person_outline,
@@ -724,9 +733,9 @@ class _CustomerMainShellState extends State<CustomerMainShell> {
                 label: 'Me',
               ),
             ],
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -754,24 +763,34 @@ class VendorMainShell extends StatefulWidget {
 }
 
 class _VendorMainShellState extends State<VendorMainShell> {
-  int _currentTabIndex = 0;
+  late final VendorShellViewModel _viewModel;
 
-  AuthService get _authService => widget.authService ?? AuthService.instance;
-  UserProfileService get _userProfileService =>
-      widget.userProfileService ?? UserProfileService.instance;
+  AuthService get _authService => _viewModel.authService;
+  UserProfileService get _userProfileService => _viewModel.userProfileService;
 
-  String get _vendorId => widget.user?.uid ?? widget.userProfile?.uid ?? '';
-  String get _studioName => widget.userProfile != null
-      ? widget.userProfile!.displayNameOrEmail
-      : (widget.user != null
-          ? AuthService.displayNameOrEmail(widget.user)
-          : 'Sage Studio');
+  String get _vendorId => _viewModel.uid;
+  String get _studioName => _viewModel.studioName;
 
   @override
   void initState() {
     super.initState();
-    CatalogService.instance.seedInitialCatalogIfNeeded();
+    _viewModel = VendorShellViewModel(
+      user: widget.user,
+      userProfile: widget.userProfile,
+      authService: widget.authService,
+      userProfileService: widget.userProfileService,
+    );
   }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
+  }
+
+  void _openCustomerApp({int tab = 0}) =>
+      _pushCustomerApp(context, _viewModel.user, _viewModel.profile,
+          _authService, _userProfileService, widget.onSignedOut, tab);
 
   void _openNewListing() {
     Navigator.push(
@@ -855,7 +874,14 @@ class _VendorMainShellState extends State<VendorMainShell> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: _viewModel,
+        builder: (context, _) => _buildShell(context),
+      );
+
+  Widget _buildShell(BuildContext context) {
+    final profile = _viewModel.profile;
+    final studio = _viewModel.studio;
     final List<Widget> pages = [
       // Tab 0: Vendor Studio Dashboard
       VendorDashboardScreen(
@@ -888,14 +914,29 @@ class _VendorMainShellState extends State<VendorMainShell> {
 
       // Tab 2: Vendor Profile
       CustomerProfileScreen(
-        userName: widget.userProfile != null
-            ? widget.userProfile!.displayNameOrEmail
-            : (widget.user != null
-                ? AuthService.displayNameOrEmail(widget.user)
-                : 'Sage Studio'),
-        userEmail: widget.user?.email ?? widget.userProfile?.email,
-        userBio: widget.userProfile?.bio ?? 'Verified Artisan • Lahore',
-        photoUrl: widget.userProfile?.photoUrl ?? widget.user?.photoURL,
+        userName: _viewModel.displayName,
+        userEmail: _viewModel.email,
+        userBio: profile?.bio ?? 'Verified Artisan • Lahore',
+        photoUrl: _viewModel.photoUrl,
+        ordersLabel: 'Studio orders',
+        onStudioProfileTap: studio == null
+            ? null
+            : () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => StudioProfileScreen(
+                      studio: studio,
+                      userProfileService: _userProfileService,
+                    ),
+                  ),
+                ),
+        onEditProfileTap: () => _pushEditProfile(
+          context,
+          profile: profile,
+          name: _viewModel.displayName,
+          photoUrl: _viewModel.photoUrl,
+          onSave: _viewModel.saveProfile,
+        ),
         vendorActionLabel: 'Switch to Customer App',
         onMyOrdersTap: _openVendorOrders,
         onCustomOrdersTap: _openVendorCustomOrders,
@@ -906,8 +947,8 @@ class _VendorMainShellState extends State<VendorMainShell> {
               builder: (context) => AddressListScreen(
                 uid: _vendorId,
                 initialRecipientName: _studioName,
-                initialPhone: widget.userProfile?.phone,
-                initialCity: widget.userProfile?.city,
+                initialPhone: profile?.phone,
+                initialCity: profile?.city,
                 onBack: () => Navigator.pop(context),
               ),
             ),
@@ -919,17 +960,13 @@ class _VendorMainShellState extends State<VendorMainShell> {
             MaterialPageRoute(
               builder: (context) => HelpSupportScreen(
                 uid: _vendorId,
-                userEmail: widget.user?.email ?? widget.userProfile?.email,
+                userEmail: _viewModel.email,
                 onBack: () => Navigator.pop(context),
               ),
             ),
           );
         },
-        onSavedPatternsTap: () {
-          setState(() {
-            _currentTabIndex = 1;
-          });
-        },
+        onSavedPatternsTap: () => _viewModel.setTab(1),
         onWishlistTap: () {
           Navigator.push(
             context,
@@ -937,7 +974,7 @@ class _VendorMainShellState extends State<VendorMainShell> {
               builder: (context) => WishlistScreen(
                 uid: _vendorId,
                 onBack: () => Navigator.pop(context),
-                onAddToCart: (p) {},
+                onAddToCart: (_) => _openCustomerApp(tab: 2),
               ),
             ),
           );
@@ -947,18 +984,7 @@ class _VendorMainShellState extends State<VendorMainShell> {
           if (Navigator.canPop(context)) {
             Navigator.pop(context);
           } else {
-            Navigator.pushReplacement(
-              context,
-              MaterialPageRoute(
-                builder: (context) => CustomerMainShell(
-                  user: widget.user,
-                  userProfile: widget.userProfile,
-                  authService: _authService,
-                  userProfileService: _userProfileService,
-                  onSignedOut: widget.onSignedOut,
-                ),
-              ),
-            );
+            _openCustomerApp();
           }
         },
         onLogoutTap: () => performAppSignOut(
@@ -972,16 +998,12 @@ class _VendorMainShellState extends State<VendorMainShell> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: IndexedStack(
-        index: _currentTabIndex,
+        index: _viewModel.currentTabIndex,
         children: pages,
       ),
       bottomNavigationBar: CustomBottomNav(
-        currentIndex: _currentTabIndex,
-        onTap: (index) {
-          setState(() {
-            _currentTabIndex = index;
-          });
-        },
+        currentIndex: _viewModel.currentTabIndex,
+        onTap: _viewModel.setTab,
         items: [
           BottomNavItemData(
             icon: Icons.storefront_outlined,
@@ -1027,14 +1049,40 @@ class AdminMainShell extends StatefulWidget {
 }
 
 class _AdminMainShellState extends State<AdminMainShell> {
-  int _currentTabIndex = 0;
+  late final AdminShellViewModel _viewModel;
 
-  AuthService get _authService => widget.authService ?? AuthService.instance;
-  UserProfileService get _userProfileService =>
-      widget.userProfileService ?? UserProfileService.instance;
+  AuthService get _authService => _viewModel.authService;
+  UserProfileService get _userProfileService => _viewModel.userProfileService;
 
-  String get _adminUid => widget.user?.uid ?? widget.userProfile?.uid ?? '';
-  String get _adminEmail => widget.user?.email ?? widget.userProfile?.email ?? '';
+  String get _adminUid => _viewModel.uid;
+  String get _adminEmail => _viewModel.email;
+
+  @override
+  void initState() {
+    super.initState();
+    _viewModel = AdminShellViewModel(
+      user: widget.user,
+      userProfile: widget.userProfile,
+      authService: widget.authService,
+      userProfileService: widget.userProfileService,
+    );
+  }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
+  }
+
+  /// Opens the shop, or returns to it when this panel was opened from there.
+  void _openCustomerApp({int tab = 0}) {
+    if (tab == 0 && Navigator.canPop(context)) {
+      Navigator.pop(context);
+      return;
+    }
+    _pushCustomerApp(context, _viewModel.user, _viewModel.profile,
+        _authService, _userProfileService, widget.onSignedOut, tab);
+  }
 
   void _openAdminNotifications() {
     Navigator.push(
@@ -1049,7 +1097,12 @@ class _AdminMainShellState extends State<AdminMainShell> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: _viewModel,
+        builder: (context, _) => _buildShell(context),
+      );
+
+  Widget _buildShell(BuildContext context) {
     final List<Widget> pages = [
       // Tab 0: Admin Panel
       AdminPanelScreen(
@@ -1072,27 +1125,34 @@ class _AdminMainShellState extends State<AdminMainShell> {
 
       // Tab 2: Admin Profile
       CustomerProfileScreen(
-        userName: widget.userProfile != null
-            ? widget.userProfile!.displayNameOrEmail
-            : (widget.user != null
-                ? AuthService.displayNameOrEmail(widget.user)
-                : 'Admin (Superuser)'),
-        userEmail: widget.user?.email ?? widget.userProfile?.email,
+        userName: _viewModel.displayName,
+        userEmail: _viewModel.email,
         userBio: 'Loop & Lace System Administrator',
-        photoUrl: widget.userProfile?.photoUrl ?? widget.user?.photoURL,
+        photoUrl: _viewModel.photoUrl,
         vendorActionLabel: 'Switch to Customer App',
-        onMyOrdersTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => VendorManagementScreen(
-                onNotificationTap: _openAdminNotifications,
-              ),
+        ordersLabel: 'Marketplace orders',
+        onEditProfileTap: () => _pushEditProfile(
+          context,
+          profile: _viewModel.profile,
+          name: _viewModel.displayName,
+          photoUrl: _viewModel.photoUrl,
+          onSave: _viewModel.saveProfile,
+        ),
+        onMyOrdersTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const AdminOrdersScreen()),
+        ),
+        onSavedPatternsTap: () => _openCustomerApp(tab: 1),
+        onWishlistTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => WishlistScreen(
+              uid: _adminUid,
+              onBack: () => Navigator.pop(context),
+              onAddToCart: (_) => _openCustomerApp(tab: 2),
             ),
-          );
-        },
-        onSavedPatternsTap: () {},
-        onWishlistTap: () {},
+          ),
+        ),
         onAddressesTap: () {
           Navigator.push(
             context,
@@ -1116,11 +1176,7 @@ class _AdminMainShellState extends State<AdminMainShell> {
             ),
           );
         },
-        onBecomeVendorTap: () {
-          if (Navigator.canPop(context)) {
-            Navigator.pop(context);
-          }
-        },
+        onBecomeVendorTap: _openCustomerApp,
         onLogoutTap: () => performAppSignOut(
           context: context,
           authService: _authService,
@@ -1132,35 +1188,18 @@ class _AdminMainShellState extends State<AdminMainShell> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: IndexedStack(
-        index: _currentTabIndex,
+        index: _viewModel.currentTabIndex,
         children: pages,
       ),
       bottomNavigationBar: CustomBottomNav(
-        currentIndex: _currentTabIndex,
+        currentIndex: _viewModel.currentTabIndex,
         onTap: (index) {
           if (index == 1) {
             // "App" tab returns back to Customer Shop
-            if (Navigator.canPop(context)) {
-              Navigator.pop(context);
-            } else {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => CustomerMainShell(
-                    user: widget.user,
-                    userProfile: widget.userProfile,
-                    authService: _authService,
-                    userProfileService: _userProfileService,
-                    onSignedOut: widget.onSignedOut,
-                  ),
-                ),
-              );
-            }
+            _openCustomerApp();
             return;
           }
-          setState(() {
-            _currentTabIndex = index;
-          });
+          _viewModel.setTab(index);
         },
         items: [
           BottomNavItemData(

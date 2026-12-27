@@ -139,6 +139,12 @@ class CatalogListing {
   final String instructions;
   final bool isPattern;
   final bool isActive;
+
+  /// Set by an admin; the vendor cannot make the listing visible again.
+  final bool hiddenByAdmin;
+
+  /// Set on every listing of a vendor while their studio is suspended.
+  final bool vendorSuspended;
   final bool isFavorite;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -161,10 +167,15 @@ class CatalogListing {
     this.instructions = '',
     this.isPattern = false,
     this.isActive = true,
+    this.hiddenByAdmin = false,
+    this.vendorSuspended = false,
     this.isFavorite = false,
     this.createdAt,
     this.updatedAt,
   });
+
+  /// Whether customers can see and buy this listing.
+  bool get isVisible => isActive && !hiddenByAdmin && !vendorSuspended;
 
   factory CatalogListing.fromMap(
     Map<String, dynamic> map, {
@@ -209,6 +220,8 @@ class CatalogListing {
       instructions: (map['instructions'] as String?)?.trim() ?? '',
       isPattern: map['isPattern'] == true,
       isActive: map['isActive'] != false,
+      hiddenByAdmin: map['hiddenByAdmin'] == true,
+      vendorSuspended: map['vendorSuspended'] == true,
       isFavorite: map['isFavorite'] == true,
       createdAt: _parseCatalogTimestamp(map['createdAt']),
       updatedAt: _parseCatalogTimestamp(map['updatedAt']),
@@ -280,7 +293,7 @@ class CatalogListing {
       title: title,
       maker: maker,
       price: price,
-      rating: rating,
+      rating: (rating * 10).round() / 10,
       reviewsCount: reviewsCount,
       imagePath: imagePath,
       category: category,
@@ -310,6 +323,8 @@ class CatalogListing {
     String? instructions,
     bool? isPattern,
     bool? isActive,
+    bool? hiddenByAdmin,
+    bool? vendorSuspended,
     bool? isFavorite,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -332,6 +347,8 @@ class CatalogListing {
       instructions: instructions ?? this.instructions,
       isPattern: isPattern ?? this.isPattern,
       isActive: isActive ?? this.isActive,
+      hiddenByAdmin: hiddenByAdmin ?? this.hiddenByAdmin,
+      vendorSuspended: vendorSuspended ?? this.vendorSuspended,
       isFavorite: isFavorite ?? this.isFavorite,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,

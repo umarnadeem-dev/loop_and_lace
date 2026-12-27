@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
 
-import '../../models/app_models.dart';
-import '../../models/marketplace_models.dart';
 import '../../models/user_profile.dart';
 import '../../services/admin_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/demo_data_seeder_service.dart';
 import '../../theme/app_theme.dart';
-import '../../utils/screen_catalog.dart';
+import '../../viewmodels/admin_viewmodels.dart';
 import 'admin_management_screens.dart';
+import 'admin_support_screens.dart';
 
 class AdminPanelScreen extends StatefulWidget {
   final VoidCallback onVendorsTap;
@@ -31,14 +30,8 @@ class AdminPanelScreen extends StatefulWidget {
 }
 
 class _AdminPanelScreenState extends State<AdminPanelScreen> {
-  late Stream<List<VendorApplication>> _vendorsStream;
-  late Stream<List<UserProfile>> _usersStream;
-  late Stream<List<OrderRecord>> _ordersStream;
-  bool _isUpdatingVendor = false;
+  late final AdminPanelViewModel _viewModel;
 
-  AdminService get _service => widget.adminService ?? AdminService.instance;
-  DemoDataSeederService get _demoSeeder =>
-      widget.demoSeederService ?? DemoDataSeederService.instance;
   String get _resolvedAdminUid => widget.adminUid?.trim().isNotEmpty == true
       ? widget.adminUid!.trim()
       : (AuthService.instance.currentUser?.uid ?? '');
@@ -46,20 +39,17 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
   @override
   void initState() {
     super.initState();
-    _vendorsStream = _service.watchVendors();
-    _usersStream = _service.watchUsers();
-    _ordersStream = _service.watchAllOrders();
-    _initDemoDataOnce();
+    _viewModel = AdminPanelViewModel(
+      adminUid: _resolvedAdminUid,
+      adminService: widget.adminService,
+      demoSeederService: widget.demoSeederService,
+    );
   }
 
-  Future<void> _initDemoDataOnce() async {
-    final uid = _resolvedAdminUid;
-    if (uid.isEmpty || !_demoSeeder.isAvailable) return;
-    try {
-      await _demoSeeder.ensureDemoDataInitialized(adminUid: uid);
-    } catch (_) {
-      // Non-blocking background initialization.
-    }
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
   String _formatCompactSales(int total) {
@@ -73,52 +63,31 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
   }
 
   Future<void> _approveVendor(VendorApplication vendor) async {
-    setState(() => _isUpdatingVendor = true);
-    try {
-      await _service.approveVendor(vendor);
-      await _initDemoDataOnce();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${vendor.studioName} approved as vendor!'),
-          backgroundColor: AppColors.sage,
+    final error = await _viewModel.approveVendor(vendor);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          error ?? '${vendor.studioName} approved as vendor!',
         ),
-      );
-    } on AdminException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: const Color(0xFFD32F2F),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _isUpdatingVendor = false);
-    }
+        backgroundColor:
+            error == null ? AppColors.sage : const Color(0xFFD32F2F),
+      ),
+    );
   }
 
   Future<void> _rejectVendor(VendorApplication vendor) async {
-    setState(() => _isUpdatingVendor = true);
-    try {
-      await _service.suspendOrRejectVendor(vendor);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${vendor.studioName} application rejected.'),
-          backgroundColor: AppColors.primary,
+    final error = await _viewModel.rejectVendor(vendor);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          error ?? '${vendor.studioName} application rejected.',
         ),
-      );
-    } on AdminException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: const Color(0xFFD32F2F),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _isUpdatingVendor = false);
-    }
+        backgroundColor:
+            error == null ? AppColors.primary : const Color(0xFFD32F2F),
+      ),
+    );
   }
 
   @override
@@ -126,42 +95,18 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: StreamBuilder<List<OrderRecord>>(
-          stream: _ordersStream,
-          builder: (context, orderSnap) {
-            final orders = orderSnap.data ?? const <OrderRecord>[];
-            final totalSales = orders
-                .where((o) => o.status != OrderStatus.cancelled)
-                .fold<int>(0, (sum, o) => sum + o.totalAmount);
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final totalSales = _viewModel.totalSales;
+            final dailyTotals = _viewModel.dailySalesTotals;
+            final maxDaily = _viewModel.maxDailySales;
+            final pendingApprovals = _viewModel.pendingApprovals;
+            final activeVendorCount = _viewModel.activeVendorCount;
+            final customerCount = _viewModel.customerCount;
+            final service = _viewModel.adminService;
 
-            // Compute 7-weekday sales bar heights dynamically
-            final dailyTotals = List<int>.filled(7, 0);
-            for (final o in orders) {
-              if (o.status == OrderStatus.cancelled) continue;
-              final dt = o.createdAt ?? DateTime.now();
-              final idx = (dt.weekday - 1).clamp(0, 6);
-              dailyTotals[idx] += o.totalAmount;
-            }
-            final maxDaily =
-                dailyTotals.fold<int>(1, (a, b) => a > b ? a : b);
-
-            return StreamBuilder<List<VendorApplication>>(
-              stream: _vendorsStream,
-              builder: (context, vendorSnap) {
-                final vendors = vendorSnap.data ?? const <VendorApplication>[];
-                final pendingApprovals =
-                    vendors.where((v) => v.isPending).toList();
-                final activeVendorCount =
-                    vendors.where((v) => v.isActive).length;
-
-                return StreamBuilder<List<UserProfile>>(
-                  stream: _usersStream,
-                  builder: (context, userSnap) {
-                    final users = userSnap.data ?? const <UserProfile>[];
-                    final customerCount =
-                        users.where((u) => u.role == AppRole.customer).length;
-
-                    return SingleChildScrollView(
+            return SingleChildScrollView(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 20.0,
                         vertical: 12.0,
@@ -228,14 +173,14 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                                   context,
                                   MaterialPageRoute(
                                     builder: (_) => AdminOrdersScreen(
-                                      adminService: _service,
+                                      adminService: service,
                                     ),
                                   ),
                                 ),
                               ),
                               const SizedBox(width: 12),
                               _buildMetricCard(
-                                value: '${orders.length}',
+                                value: '${_viewModel.totalOrders}',
                                 label: 'Orders',
                                 icon: Icons.inventory_2_outlined,
                                 iconColor: const Color(0xFFD47A22),
@@ -243,7 +188,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                                   context,
                                   MaterialPageRoute(
                                     builder: (_) => AdminOrdersScreen(
-                                      adminService: _service,
+                                      adminService: service,
                                     ),
                                   ),
                                 ),
@@ -270,7 +215,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                                   context,
                                   MaterialPageRoute(
                                     builder: (_) => AdminUsersScreen(
-                                      adminService: _service,
+                                      adminService: _viewModel.adminService,
                                     ),
                                   ),
                                 ),
@@ -281,7 +226,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
 
                           // Weekly Sales Chart (computed from Firestore orders)
                           Text(
-                            'Weekly sales',
+                            'Sales this week',
                             style: AppTypography.serif(
                               fontSize: 16,
                               fontWeight: FontWeight.bold,
@@ -351,20 +296,21 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                                   context,
                                   MaterialPageRoute(
                                     builder: (_) => AdminUsersScreen(
-                                      adminService: _service,
+                                      adminService: service,
                                     ),
                                   ),
                                 ),
                               ),
                               _buildQuickActionChip(
                                 icon: Icons.inventory_2_outlined,
-                                label: 'Catalog',
+                                label: 'Products & Patterns',
                                 onTap: () => Navigator.push(
                                   context,
                                   MaterialPageRoute(
                                     builder: (_) =>
                                         AdminCatalogModerationScreen(
-                                      adminService: _service,
+                                      adminService: service,
+                                      adminUid: _resolvedAdminUid,
                                     ),
                                   ),
                                 ),
@@ -376,7 +322,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                                   context,
                                   MaterialPageRoute(
                                     builder: (_) => AdminOrdersScreen(
-                                      adminService: _service,
+                                      adminService: service,
                                     ),
                                   ),
                                 ),
@@ -388,8 +334,59 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                                   context,
                                   MaterialPageRoute(
                                     builder: (_) => AdminCategoriesScreen(
-                                      adminService: _service,
+                                      adminService: service,
                                     ),
+                                  ),
+                                ),
+                              ),
+                              _buildQuickActionChip(
+                                icon: Icons.storefront_outlined,
+                                label: 'Vendors',
+                                onTap: widget.onVendorsTap,
+                              ),
+                              _buildQuickActionChip(
+                                icon: Icons.star_outline,
+                                label: 'Reviews',
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        AdminReviewsScreen(adminService: service),
+                                  ),
+                                ),
+                              ),
+                              _buildQuickActionChip(
+                                icon: Icons.auto_awesome_outlined,
+                                label: 'Custom requests',
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        AdminRequestsScreen(adminService: service),
+                                  ),
+                                ),
+                              ),
+                              _buildQuickActionChip(
+                                icon: Icons.support_agent,
+                                label: _viewModel.openTicketCount > 0
+                                    ? 'Support (${_viewModel.openTicketCount})'
+                                    : 'Support',
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        AdminTicketsScreen(adminService: service),
+                                  ),
+                                ),
+                              ),
+                              _buildQuickActionChip(
+                                icon: Icons.campaign_outlined,
+                                label: 'Announcement',
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        AdminAnnouncementScreen(adminService: service),
                                   ),
                                 ),
                               ),
@@ -401,12 +398,14 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                'Vendor approvals (${pendingApprovals.length})',
-                                style: AppTypography.serif(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppColors.textPrimary,
+                              Flexible(
+                                child: Text(
+                                  'Vendor approvals (${pendingApprovals.length})',
+                                  style: AppTypography.serif(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.textPrimary,
+                                  ),
                                 ),
                               ),
                               GestureDetector(
@@ -448,10 +447,6 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                         ],
                       ),
                     );
-                  },
-                );
-              },
-            );
           },
         ),
       ),
@@ -612,7 +607,9 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
             ),
           ),
           GestureDetector(
-            onTap: _isUpdatingVendor ? null : () => _rejectVendor(vendor),
+            onTap: _viewModel.isUpdatingVendor
+                ? null
+                : () => _rejectVendor(vendor),
             child: Container(
               padding: const EdgeInsets.all(7),
               decoration: BoxDecoration(
@@ -629,7 +626,9 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
           ),
           const SizedBox(width: 8),
           GestureDetector(
-            onTap: _isUpdatingVendor ? null : () => _approveVendor(vendor),
+            onTap: _viewModel.isUpdatingVendor
+                ? null
+                : () => _approveVendor(vendor),
             child: Container(
               padding: const EdgeInsets.all(7),
               decoration: BoxDecoration(

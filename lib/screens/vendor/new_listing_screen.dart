@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../../models/catalog_models.dart';
+import '../../models/user_profile.dart';
 import '../../services/auth_service.dart';
 import '../../services/catalog_service.dart';
+import '../../services/image_upload_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/local_image_gallery.dart';
+import '../../viewmodels/vendor_viewmodels.dart';
 import '../../widgets/crochet_image.dart';
 
 class NewListingScreen extends StatefulWidget {
@@ -14,6 +17,10 @@ class NewListingScreen extends StatefulWidget {
   final String? studioName;
   final CatalogListing? existingListing;
   final CatalogService? catalogService;
+  final ImageUploadService? imageUploadService;
+
+  /// Active studios to choose from. Only admins pass this.
+  final List<VendorApplication>? studios;
 
   const NewListingScreen({
     super.key,
@@ -23,6 +30,8 @@ class NewListingScreen extends StatefulWidget {
     this.studioName,
     this.existingListing,
     this.catalogService,
+    this.imageUploadService,
+    this.studios,
   });
 
   @override
@@ -45,30 +54,16 @@ class _EditableStepControllers {
 
 class _NewListingScreenState extends State<NewListingScreen> {
   final _formKey = GlobalKey<FormState>();
-  late String _listingType; // 'Product' or 'Pattern'
+  late final NewListingViewModel _viewModel;
   late final TextEditingController _titleController;
   late final TextEditingController _priceController;
   late final TextEditingController _timeController;
   late final TextEditingController _hookController;
   late final TextEditingController _yarnController;
   late final TextEditingController _instructionsController;
-
-  late String _selectedCategory;
-  late String _selectedDifficulty;
-  final List<String> _difficulties = ['Beginner', 'Intermediate', 'Advanced'];
-
-  final List<String> _selectedImagePaths = [];
   final List<_EditableStepControllers> _stepControllers = [];
 
-  late Stream<List<CategoryItem>> _categoriesStream;
-  bool _isSubmitting = false;
-  bool _isLoadingSteps = false;
-  String? _errorMessage;
-
   bool get _isEditing => widget.existingListing != null;
-
-  CatalogService get _catalogService =>
-      widget.catalogService ?? CatalogService.instance;
 
   String get _resolvedVendorId => widget.vendorId?.trim().isNotEmpty == true
       ? widget.vendorId!.trim()
@@ -82,7 +77,14 @@ class _NewListingScreenState extends State<NewListingScreen> {
   void initState() {
     super.initState();
     final existing = widget.existingListing;
-    _listingType = (existing?.isPattern ?? false) ? 'Pattern' : 'Product';
+    _viewModel = NewListingViewModel(
+      vendorId: _resolvedVendorId,
+      studioName: _resolvedStudioName,
+      existingListing: existing,
+      studios: widget.studios,
+      catalogService: widget.catalogService,
+      imageUploadService: widget.imageUploadService,
+    );
     _titleController = TextEditingController(text: existing?.title ?? '');
     _priceController = TextEditingController(
       text: existing != null ? existing.price.toString() : '',
@@ -99,48 +101,29 @@ class _NewListingScreenState extends State<NewListingScreen> {
     _instructionsController = TextEditingController(
       text: existing?.instructions ?? '',
     );
-    _selectedCategory = existing?.category ?? 'Amigurumi';
-    _selectedDifficulty = existing?.difficulty ?? 'Beginner';
 
     if (existing != null) {
-      if (existing.imageUrls.isNotEmpty) {
-        _selectedImagePaths.addAll(
-          existing.imageUrls.where(LocalImageGallery.isValidLocalAssetPath),
-        );
-      } else if (LocalImageGallery.isValidLocalAssetPath(existing.imagePath)) {
-        _selectedImagePaths.add(existing.imagePath);
-      }
-      _loadExistingSteps(existing.id);
+      _loadExistingSteps();
     }
-
-    _categoriesStream = _catalogService.watchCategories();
   }
 
-  Future<void> _loadExistingSteps(String productId) async {
-    setState(() => _isLoadingSteps = true);
-    try {
-      final steps = await _catalogService.getPatternSteps(productId);
-      if (!mounted) return;
-      setState(() {
-        for (final c in _stepControllers) {
-          c.dispose();
-        }
-        _stepControllers.clear();
-        for (final step in steps) {
-          _stepControllers.add(
-            _EditableStepControllers(
-              instruction: step.instruction,
-              tip: step.craftingTip,
-            ),
-          );
-        }
-        _isLoadingSteps = false;
-      });
-    } catch (_) {
-      if (mounted) {
-        setState(() => _isLoadingSteps = false);
+  Future<void> _loadExistingSteps() async {
+    final steps = await _viewModel.loadExistingSteps();
+    if (!mounted) return;
+    setState(() {
+      for (final c in _stepControllers) {
+        c.dispose();
       }
-    }
+      _stepControllers.clear();
+      for (final step in steps) {
+        _stepControllers.add(
+          _EditableStepControllers(
+            instruction: step.instruction,
+            tip: step.craftingTip,
+          ),
+        );
+      }
+    });
   }
 
   @override
@@ -154,15 +137,16 @@ class _NewListingScreenState extends State<NewListingScreen> {
     for (final c in _stepControllers) {
       c.dispose();
     }
+    _viewModel.dispose();
     super.dispose();
   }
 
   Future<void> _openLocalGallerySheet() async {
-    if (_isSubmitting) return;
-    setState(() => _errorMessage = null);
+    if (_viewModel.isSubmitting) return;
+    _viewModel.clearError();
 
     final initialGroup =
-        _listingType == 'Pattern' ? 'Patterns' : 'Products';
+        _viewModel.listingType == 'Pattern' ? 'Patterns' : 'Products';
 
     await showModalBottomSheet<void>(
       context: context,
@@ -259,18 +243,11 @@ class _NewListingScreenState extends State<NewListingScreen> {
                           itemCount: options.length,
                           itemBuilder: (context, index) {
                             final option = options[index];
-                            final isChosen =
-                                _selectedImagePaths.contains(option.assetPath);
+                            final isChosen = _viewModel.selectedImagePaths
+                                .contains(option.assetPath);
                             return GestureDetector(
                               onTap: () {
-                                setState(() {
-                                  if (isChosen) {
-                                    _selectedImagePaths
-                                        .remove(option.assetPath);
-                                  } else {
-                                    _selectedImagePaths.add(option.assetPath);
-                                  }
-                                });
+                                _viewModel.toggleImagePath(option.assetPath);
                                 setSheetState(() {});
                               },
                               child: Container(
@@ -357,6 +334,50 @@ class _NewListingScreenState extends State<NewListingScreen> {
     );
   }
 
+  Widget _buildPhotoButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onTap,
+    bool isBusy = false,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 74,
+        height: 74,
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (isBusy)
+              const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppColors.primary,
+                ),
+              )
+            else
+              Icon(icon, size: 22, color: AppColors.primary),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: AppTypography.sans(
+                fontSize: 11,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _addStepField() {
     setState(() {
       _stepControllers.add(_EditableStepControllers());
@@ -372,115 +393,36 @@ class _NewListingScreenState extends State<NewListingScreen> {
 
   Future<void> _submit() async {
     FocusScope.of(context).unfocus();
-    setState(() => _errorMessage = null);
+    _viewModel.clearError();
 
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    if (_selectedImagePaths.isEmpty) {
-      setState(() {
-        _errorMessage =
-            'Please select at least one image from the local gallery.';
-      });
-      return;
-    }
+    final rawSteps = _stepControllers
+        .map((c) => (instruction: c.instruction.text, tip: c.tip.text))
+        .toList();
 
-    final parsedPrice = int.tryParse(
-      _priceController.text.replaceAll(RegExp(r'[^0-9]'), ''),
+    final ok = await _viewModel.saveListing(
+      title: _titleController.text,
+      priceText: _priceController.text,
+      hookSize: _hookController.text,
+      yarnType: _yarnController.text,
+      makingTime: _timeController.text,
+      instructions: _instructionsController.text,
+      rawSteps: rawSteps,
     );
-    if (parsedPrice == null || parsedPrice < 0) {
-      setState(() {
-        _errorMessage = 'Please enter a valid price in PKR.';
-      });
-      return;
-    }
+    if (!ok || !mounted) return;
 
-    final steps = <PatternStepModel>[];
-    for (var i = 0; i < _stepControllers.length; i++) {
-      final inst = _stepControllers[i].instruction.text.trim();
-      final tip = _stepControllers[i].tip.text.trim();
-      if (inst.isNotEmpty) {
-        steps.add(
-          PatternStepModel(
-            stepNumber: steps.length + 1,
-            instruction: inst,
-            craftingTip: tip,
-          ),
-        );
-      }
-    }
-
-    final isPattern = _listingType == 'Pattern';
-    final listingPayload = CatalogListing(
-      id: widget.existingListing?.id ?? '',
-      vendorId: _resolvedVendorId,
-      maker: widget.existingListing?.maker ?? _resolvedStudioName,
-      title: _titleController.text.trim(),
-      price: parsedPrice,
-      rating: widget.existingListing?.rating ?? 5.0,
-      reviewsCount: widget.existingListing?.reviewsCount ?? 0,
-      imagePath: _selectedImagePaths.first,
-      imageUrls: List<String>.from(_selectedImagePaths),
-      category: _selectedCategory,
-      hookSize: _hookController.text.trim().isNotEmpty
-          ? _hookController.text.trim()
-          : '3.5 mm',
-      yarnType: _yarnController.text.trim().isNotEmpty
-          ? _yarnController.text.trim()
-          : 'Cotton DK',
-      difficulty: _selectedDifficulty,
-      makingTime: _timeController.text.trim().isNotEmpty
-          ? _timeController.text.trim()
-          : (isPattern ? 'Instant PDF + Guide' : '3 days'),
-      instructions: _instructionsController.text.trim(),
-      isPattern: isPattern,
-      isActive: true,
-      isFavorite: widget.existingListing?.isFavorite ?? false,
-    );
-
-    setState(() => _isSubmitting = true);
-
-    try {
-      if (_isEditing) {
-        await _catalogService.updateListing(
-          vendorId: _resolvedVendorId,
-          existingListing: widget.existingListing!,
-          updatedListing: listingPayload,
-          steps: steps,
-        );
-      } else {
-        await _catalogService.createListing(
-          vendorId: _resolvedVendorId,
-          maker: _resolvedStudioName,
-          listing: listingPayload,
-          steps: steps,
-        );
-      }
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _isEditing
-                ? 'Listing updated successfully!'
-                : 'Listing published successfully!',
-          ),
-          backgroundColor: AppColors.primary,
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _isEditing
+              ? 'Listing updated successfully!'
+              : 'Listing published successfully!',
         ),
-      );
-      widget.onPublish();
-    } on CatalogException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isSubmitting = false;
-        _errorMessage = e.message;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _isSubmitting = false;
-        _errorMessage = 'Unable to save listing right now. Please try again.';
-      });
-    }
+        backgroundColor: AppColors.primary,
+      ),
+    );
+    widget.onPublish();
   }
 
   @override
@@ -488,28 +430,38 @@ class _NewListingScreenState extends State<NewListingScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Header
-                Row(
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final isSubmitting = _viewModel.isSubmitting;
+            final listingType = _viewModel.listingType;
+            final selectedImages = _viewModel.selectedImagePaths;
+            final categories = _viewModel.categoryNames;
+            final selectedCategory = _viewModel.selectedCategory;
+
+            return SingleChildScrollView(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    IconButton(
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      icon: const Icon(Icons.arrow_back_ios_new, size: 18),
-                      onPressed: _isSubmitting ? null : widget.onBack,
-                    ),
+                    // Header
+                    Row(
+                      children: [
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          icon: const Icon(Icons.arrow_back_ios_new, size: 18),
+                          onPressed: isSubmitting ? null : widget.onBack,
+                        ),
                     const SizedBox(width: 12),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _resolvedStudioName,
+                          _viewModel.selectedStudioName,
                           style: AppTypography.sans(
                             fontSize: 12,
                             color: AppColors.textSecondary,
@@ -539,12 +491,12 @@ class _NewListingScreenState extends State<NewListingScreen> {
                   ),
                   child: Row(
                     children: ['Product', 'Pattern'].map((type) {
-                      final isSel = _listingType == type;
+                      final isSel = listingType == type;
                       return Expanded(
                         child: GestureDetector(
-                          onTap: _isSubmitting
+                          onTap: isSubmitting
                               ? null
-                              : () => setState(() => _listingType = type),
+                              : () => _viewModel.setListingType(type),
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 10),
                             decoration: BoxDecoration(
@@ -581,12 +533,52 @@ class _NewListingScreenState extends State<NewListingScreen> {
                 ),
                 const SizedBox(height: 20),
 
-                // Local Gallery Photos Section
+                if (_viewModel.studioOptions.isNotEmpty) ...[
+                  Text(
+                    'Studio',
+                    style: AppTypography.sans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  InputDecorator(
+                    decoration: const InputDecoration(
+                      contentPadding: EdgeInsets.symmetric(horizontal: 14),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _viewModel.selectedStudioId,
+                        isExpanded: true,
+                        items: [
+                          for (final studio in _viewModel.studioOptions)
+                            DropdownMenuItem(
+                              value: studio.id,
+                              child: Text(
+                                studio.name,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.sans(fontSize: 13),
+                              ),
+                            ),
+                        ],
+                        onChanged: isSubmitting
+                            ? null
+                            : (id) {
+                                if (id != null) _viewModel.selectStudio(id);
+                              },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                ],
+
+                // Photos: uploaded from the device or chosen from the gallery
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'Photos (Local Gallery)',
+                      'Photos (up to ${NewListingViewModel.maxImages})',
                       style: AppTypography.sans(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -594,7 +586,7 @@ class _NewListingScreenState extends State<NewListingScreen> {
                       ),
                     ),
                     Text(
-                      '${_selectedImagePaths.length} selected',
+                      '${selectedImages.length} selected',
                       style: AppTypography.sans(
                         fontSize: 11,
                         color: AppColors.textSecondary,
@@ -607,45 +599,39 @@ class _NewListingScreenState extends State<NewListingScreen> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                      GestureDetector(
-                        onTap: _isSubmitting ? null : _openLocalGallerySheet,
-                        child: Container(
-                          width: 74,
-                          height: 74,
-                          decoration: BoxDecoration(
-                            color: AppColors.surface,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: AppColors.border),
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(
-                                Icons.collections_outlined,
-                                size: 22,
-                                color: AppColors.primary,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Gallery',
-                                style: AppTypography.sans(
-                                  fontSize: 11,
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                      _buildPhotoButton(
+                        icon: Icons.upload_file_outlined,
+                        label: 'Upload',
+                        isBusy: _viewModel.isUploading,
+                        onTap: isSubmitting || _viewModel.isUploading
+                            ? null
+                            : _viewModel.uploadImages,
                       ),
-                      ..._selectedImagePaths.asMap().entries.map((entry) {
+                      const SizedBox(width: 10),
+                      _buildPhotoButton(
+                        icon: Icons.collections_outlined,
+                        label: 'Gallery',
+                        onTap: isSubmitting ? null : _openLocalGallerySheet,
+                      ),
+                      ...selectedImages.asMap().entries.map((entry) {
                         return Padding(
                           padding: const EdgeInsets.only(left: 10),
                           child: Stack(
                             children: [
-                              CrochetImage(
-                                imagePath: entry.value,
-                                width: 74,
-                                height: 74,
+                              Tooltip(
+                                message: entry.key == 0
+                                    ? 'Cover photo'
+                                    : 'Tap to use as cover',
+                                child: GestureDetector(
+                                  onTap: isSubmitting
+                                      ? null
+                                      : () => _viewModel.makeCover(entry.key),
+                                  child: CrochetImage(
+                                    imagePath: entry.value,
+                                    width: 74,
+                                    height: 74,
+                                  ),
+                                ),
                               ),
                               if (entry.key == 0)
                                 Positioned(
@@ -674,12 +660,9 @@ class _NewListingScreenState extends State<NewListingScreen> {
                                 top: 2,
                                 right: 2,
                                 child: GestureDetector(
-                                  onTap: _isSubmitting
+                                  onTap: isSubmitting
                                       ? null
-                                      : () => setState(
-                                            () => _selectedImagePaths
-                                                .removeAt(entry.key),
-                                          ),
+                                      : () => _viewModel.removeImageAt(entry.key),
                                   child: Container(
                                     padding: const EdgeInsets.all(2),
                                     decoration: const BoxDecoration(
@@ -715,7 +698,7 @@ class _NewListingScreenState extends State<NewListingScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _titleController,
-                  enabled: !_isSubmitting,
+                  enabled: !isSubmitting,
                   validator: (val) => (val == null || val.trim().length < 2)
                       ? 'Please enter a listing title'
                       : null,
@@ -739,66 +722,48 @@ class _NewListingScreenState extends State<NewListingScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                StreamBuilder<List<CategoryItem>>(
-                  stream: _categoriesStream,
-                  builder: (context, catSnap) {
-                    final dynamicNames = (catSnap.data ?? const <CategoryItem>[])
-                        .map((c) => c.name)
-                        .where((name) => name.isNotEmpty)
-                        .toList();
-                    final categories = dynamicNames.isNotEmpty
-                        ? dynamicNames
-                        : const ['Amigurumi', 'Wearables', 'Blankets', 'Bags'];
-                    if (!categories.contains(_selectedCategory)) {
-                      _selectedCategory = categories.first;
-                    }
-                    return SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: categories.map((cat) {
-                          final isSelected = _selectedCategory == cat;
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 8.0),
-                            child: ChoiceChip(
-                              label: Text(cat),
-                              selected: isSelected,
-                              onSelected: _isSubmitting
-                                  ? null
-                                  : (selected) {
-                                      if (selected) {
-                                        setState(() => _selectedCategory = cat);
-                                      }
-                                    },
-                              labelStyle: AppTypography.sans(
-                                fontSize: 12,
-                                fontWeight: isSelected
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: isSelected
-                                    ? Colors.white
-                                    : AppColors.textPrimary,
-                              ),
-                              backgroundColor: AppColors.surface,
-                              selectedColor: AppColors.primary,
-                              showCheckmark: false,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16),
-                                side: BorderSide(
-                                  color: isSelected
-                                      ? AppColors.primary
-                                      : AppColors.border,
-                                ),
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
-                              ),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: categories.map((cat) {
+                      final isSelected = selectedCategory == cat;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8.0),
+                        child: ChoiceChip(
+                          label: Text(cat),
+                          selected: isSelected,
+                          onSelected: isSubmitting
+                              ? null
+                              : (selected) {
+                                  if (selected) _viewModel.setCategory(cat);
+                                },
+                          labelStyle: AppTypography.sans(
+                            fontSize: 12,
+                            fontWeight:
+                                isSelected ? FontWeight.w600 : FontWeight.w500,
+                            color: isSelected
+                                ? Colors.white
+                                : AppColors.textPrimary,
+                          ),
+                          backgroundColor: AppColors.surface,
+                          selectedColor: AppColors.primary,
+                          showCheckmark: false,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            side: BorderSide(
+                              color: isSelected
+                                  ? AppColors.primary
+                                  : AppColors.border,
                             ),
-                          );
-                        }).toList(),
-                      ),
-                    );
-                  },
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
                 ),
                 const SizedBox(height: 18),
 
@@ -821,7 +786,7 @@ class _NewListingScreenState extends State<NewListingScreen> {
                           const SizedBox(height: 6),
                           TextFormField(
                             controller: _priceController,
-                            enabled: !_isSubmitting,
+                            enabled: !isSubmitting,
                             keyboardType: TextInputType.number,
                             validator: (val) {
                               final digits = (val ?? '')
@@ -858,7 +823,7 @@ class _NewListingScreenState extends State<NewListingScreen> {
                           const SizedBox(height: 6),
                           TextFormField(
                             controller: _timeController,
-                            enabled: !_isSubmitting,
+                            enabled: !isSubmitting,
                             decoration: const InputDecoration(
                               hintText: 'e.g. 3 days',
                               contentPadding: EdgeInsets.symmetric(
@@ -892,7 +857,7 @@ class _NewListingScreenState extends State<NewListingScreen> {
                           const SizedBox(height: 6),
                           TextFormField(
                             controller: _hookController,
-                            enabled: !_isSubmitting,
+                            enabled: !isSubmitting,
                             decoration: const InputDecoration(
                               hintText: 'e.g. 3.5 mm',
                               contentPadding: EdgeInsets.symmetric(
@@ -920,7 +885,7 @@ class _NewListingScreenState extends State<NewListingScreen> {
                           const SizedBox(height: 6),
                           TextFormField(
                             controller: _yarnController,
-                            enabled: !_isSubmitting,
+                            enabled: !isSubmitting,
                             decoration: const InputDecoration(
                               hintText: 'e.g. Cotton DK',
                               contentPadding: EdgeInsets.symmetric(
@@ -948,17 +913,15 @@ class _NewListingScreenState extends State<NewListingScreen> {
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
-                  children: _difficulties.map((diff) {
-                    final isSelected = _selectedDifficulty == diff;
+                  children: const ['Beginner', 'Intermediate', 'Advanced'].map((diff) {
+                    final isSelected = _viewModel.selectedDifficulty == diff;
                     return ChoiceChip(
                       label: Text(diff),
                       selected: isSelected,
-                      onSelected: _isSubmitting
+                      onSelected: isSubmitting
                           ? null
                           : (selected) {
-                              if (selected) {
-                                setState(() => _selectedDifficulty = diff);
-                              }
+                              if (selected) _viewModel.setDifficulty(diff);
                             },
                       labelStyle: AppTypography.sans(
                         fontSize: 12,
@@ -986,7 +949,7 @@ class _NewListingScreenState extends State<NewListingScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _instructionsController,
-                  enabled: !_isSubmitting,
+                  enabled: !isSubmitting,
                   maxLines: 2,
                   decoration: const InputDecoration(
                     hintText: 'Optional crochet notes, gauge, or care tips',
@@ -1010,13 +973,13 @@ class _NewListingScreenState extends State<NewListingScreen> {
                       ),
                     ),
                     TextButton.icon(
-                      onPressed: _isSubmitting ? null : _addStepField,
+                      onPressed: isSubmitting ? null : _addStepField,
                       icon: const Icon(Icons.add, size: 16),
                       label: const Text('Add Step'),
                     ),
                   ],
                 ),
-                if (_isLoadingSteps)
+                if (_viewModel.isLoadingSteps)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 10),
                     child: Center(
@@ -1060,7 +1023,7 @@ class _NewListingScreenState extends State<NewListingScreen> {
                                   size: 16,
                                   color: Color(0xFFD32F2F),
                                 ),
-                                onPressed: _isSubmitting
+                                onPressed: isSubmitting
                                     ? null
                                     : () => _removeStepField(idx),
                               ),
@@ -1069,7 +1032,7 @@ class _NewListingScreenState extends State<NewListingScreen> {
                           const SizedBox(height: 6),
                           TextFormField(
                             controller: ctrls.instruction,
-                            enabled: !_isSubmitting,
+                            enabled: !isSubmitting,
                             decoration: const InputDecoration(
                               hintText: 'e.g. Rnd 1: Magic ring, 6 sc. (6)',
                               contentPadding: EdgeInsets.symmetric(
@@ -1081,7 +1044,7 @@ class _NewListingScreenState extends State<NewListingScreen> {
                           const SizedBox(height: 8),
                           TextFormField(
                             controller: ctrls.tip,
-                            enabled: !_isSubmitting,
+                            enabled: !isSubmitting,
                             decoration: const InputDecoration(
                               hintText: 'Optional crafting tip',
                               contentPadding: EdgeInsets.symmetric(
@@ -1095,7 +1058,7 @@ class _NewListingScreenState extends State<NewListingScreen> {
                     );
                   }),
 
-                if (_errorMessage != null) ...[
+                if (_viewModel.errorMessage != null) ...[
                   const SizedBox(height: 10),
                   Container(
                     width: double.infinity,
@@ -1109,7 +1072,7 @@ class _NewListingScreenState extends State<NewListingScreen> {
                       border: Border.all(color: const Color(0xFFEF9A9A)),
                     ),
                     child: Text(
-                      _errorMessage!,
+                      _viewModel.errorMessage!,
                       style: AppTypography.sans(
                         fontSize: 12,
                         color: const Color(0xFFC62828),
@@ -1125,8 +1088,8 @@ class _NewListingScreenState extends State<NewListingScreen> {
                   width: double.infinity,
                   height: 52,
                   child: ElevatedButton(
-                    onPressed: _isSubmitting ? null : _submit,
-                    child: _isSubmitting
+                    onPressed: isSubmitting ? null : _submit,
+                    child: isSubmitting
                         ? const SizedBox(
                             width: 22,
                             height: 22,
@@ -1146,6 +1109,8 @@ class _NewListingScreenState extends State<NewListingScreen> {
               ],
             ),
           ),
+        );
+          },
         ),
       ),
     );

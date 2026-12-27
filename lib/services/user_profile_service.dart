@@ -6,6 +6,7 @@ import 'package:firebase_core/firebase_core.dart';
 
 import '../models/user_profile.dart';
 import '../utils/screen_catalog.dart';
+import 'firestore_batches.dart';
 
 /// User-friendly exception for Firestore profile & vendor application failures.
 class UserProfileException implements Exception {
@@ -31,6 +32,10 @@ abstract class UserProfileStore {
   Future<Map<String, dynamic>?> getVendorDoc(String uid);
   Stream<Map<String, dynamic>?> watchVendorDoc(String uid);
   Future<void> createVendorDoc(String uid, Map<String, dynamic> data);
+  Future<void> updateVendorDoc(String uid, Map<String, dynamic> data);
+
+  /// Copies a new studio name to all listings of the vendor.
+  Future<void> renameMaker(String vendorId, String makerName);
 }
 
 class FirestoreUserProfileStore implements UserProfileStore {
@@ -99,6 +104,21 @@ class FirestoreUserProfileStore implements UserProfileStore {
         tx.set(ref, data);
       }
     });
+  }
+
+  @override
+  Future<void> updateVendorDoc(String uid, Map<String, dynamic> data) {
+    return _vendorRef(uid).update(data);
+  }
+
+  @override
+  Future<void> renameMaker(String vendorId, String makerName) {
+    return updateProductsWhereEqual(
+      _db,
+      field: 'vendorId',
+      value: vendorId,
+      data: {'maker': makerName},
+    );
   }
 }
 
@@ -266,6 +286,7 @@ class UserProfileService {
     required String phone,
     required String skillLevel,
     required String favoriteCategory,
+    String? photoUrl,
   }) async {
     if (!isAvailable) {
       throw const UserProfileException(
@@ -292,6 +313,7 @@ class UserProfileService {
         phone: phone.trim(),
         skillLevel: skillLevel.trim(),
         favoriteCategory: favoriteCategory.trim(),
+        photoUrl: photoUrl,
       );
       await _store.updateUserDoc(
         uid,
@@ -383,6 +405,49 @@ class UserProfileService {
         );
       }
     });
+  }
+
+  /// Saves the public studio profile of an approved vendor.
+  Future<void> updateStudioProfile({
+    required VendorApplication studio,
+    required String studioName,
+    required String bio,
+    required String location,
+    required String imagePath,
+  }) async {
+    if (!isAvailable) {
+      throw const UserProfileException(
+        'Database is not configured yet.',
+        code: 'not-configured',
+      );
+    }
+    final name = studioName.trim();
+    if (name.length < 2) {
+      throw const UserProfileException(
+        'Please enter a studio or shop name (at least 2 characters).',
+        code: 'invalid-argument',
+      );
+    }
+    try {
+      await _store.updateVendorDoc(studio.uid, {
+        'name': name,
+        'avatarLetter': name[0].toUpperCase(),
+        'bio': bio.trim(),
+        'location': location.trim(),
+        'imagePath': imagePath,
+        'updatedAt': _useServerTimestamps
+            ? FieldValue.serverTimestamp()
+            : DateTime.now().toIso8601String(),
+      });
+      if (name != studio.studioName) {
+        await _store.renameMaker(studio.uid, name);
+      }
+    } on FirebaseException catch (e) {
+      throw UserProfileException(
+        _mapFirestoreError(e, 'Unable to save your studio profile.'),
+        code: e.code,
+      );
+    }
   }
 
   UserProfile _fallbackFromAuth(User user, {String? preferredName}) {

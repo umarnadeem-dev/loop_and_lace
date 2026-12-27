@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_account_viewmodels.dart';
+import '../../widgets/profile_avatar.dart';
+import '../../widgets/single_image_picker_sheet.dart';
 
 class EditProfileScreen extends StatefulWidget {
   final String initialName;
@@ -11,6 +14,7 @@ class EditProfileScreen extends StatefulWidget {
   final String initialPhone;
   final String initialSkillLevel;
   final String initialFavoriteCategory;
+  final String? initialPhotoUrl;
   final VoidCallback onBack;
   final FutureOr<void> Function(
     String name,
@@ -19,6 +23,7 @@ class EditProfileScreen extends StatefulWidget {
     String phone,
     String skillLevel,
     String favoriteCategory,
+    String? newPhotoUrl,
   ) onSave;
 
   const EditProfileScreen({
@@ -29,6 +34,7 @@ class EditProfileScreen extends StatefulWidget {
     this.initialPhone = '',
     this.initialSkillLevel = 'Beginner',
     this.initialFavoriteCategory = 'Amigurumi',
+    this.initialPhotoUrl,
     required this.onBack,
     required this.onSave,
   });
@@ -41,23 +47,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late TextEditingController _nameController;
   late TextEditingController _bioController;
   late TextEditingController _phoneController;
-  late String _selectedCity;
-  late String _skillLevel;
-  late String _favCategory;
-  bool _isSaving = false;
+  late final EditProfileViewModel _viewModel;
 
-  final List<String> _cities = [
-    'Lahore',
-    'Karachi',
-    'Islamabad',
-    'Rawalpindi',
-    'Faisalabad',
-    'Multan',
-    'Peshawar',
-  ];
-
-  final List<String> _skills = ['Beginner', 'Intermediate', 'Advanced Crafter'];
-  final List<String> _categories = ['Amigurumi', 'Wearables', 'Blankets', 'Bags'];
+  /// Photo chosen on this screen; null keeps the saved one.
+  String? _newPhoto;
 
   @override
   void initState() {
@@ -65,15 +58,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _nameController = TextEditingController(text: widget.initialName);
     _bioController = TextEditingController(text: widget.initialBio);
     _phoneController = TextEditingController(text: widget.initialPhone);
-    _selectedCity = _cities.contains(widget.initialCity)
-        ? widget.initialCity
-        : _cities.first;
-    _skillLevel = _skills.contains(widget.initialSkillLevel)
-        ? widget.initialSkillLevel
-        : _skills.first;
-    _favCategory = _categories.contains(widget.initialFavoriteCategory)
-        ? widget.initialFavoriteCategory
-        : _categories.first;
+    _viewModel = EditProfileViewModel(
+      initialCity: widget.initialCity,
+      initialSkillLevel: widget.initialSkillLevel,
+      initialFavoriteCategory: widget.initialFavoriteCategory,
+    );
   }
 
   @override
@@ -81,7 +70,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _nameController.dispose();
     _bioController.dispose();
     _phoneController.dispose();
+    _viewModel.dispose();
     super.dispose();
+  }
+
+  Future<void> _changePhoto() async {
+    final photo = await showSingleImagePicker(
+      context,
+      title: 'Profile photo',
+    );
+    if (photo != null && mounted) setState(() => _newPhoto = photo);
   }
 
   @override
@@ -106,45 +104,46 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         centerTitle: false,
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              // Avatar circle with camera edit badge
-              Stack(
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Container(
-                    width: 86,
-                    height: 86,
-                    decoration: const BoxDecoration(
-                      color: AppColors.blush,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Center(
-                      child: Text(
-                        _nameController.text.isNotEmpty ? _nameController.text[0].toUpperCase() : 'A',
-                        style: AppTypography.serif(
-                          fontSize: 38,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.primary,
+              // Avatar circle with camera edit badge
+              Semantics(
+                button: true,
+                label: 'Change profile photo',
+                child: GestureDetector(
+                  onTap: _viewModel.isSaving ? null : _changePhoto,
+                  child: Stack(
+                    children: [
+                      ProfileAvatar(
+                        name: _nameController.text,
+                        imagePath: _newPhoto ?? widget.initialPhotoUrl,
+                        size: 86,
+                      ),
+                      Positioned(
+                        bottom: 0,
+                        right: 0,
+                        child: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: const BoxDecoration(
+                            color: AppColors.primary,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.camera_alt,
+                            color: Colors.white,
+                            size: 14,
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
-                  Positioned(
-                    bottom: 0,
-                    right: 0,
-                    child: Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: const BoxDecoration(
-                        color: AppColors.primary,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.camera_alt, color: Colors.white, size: 14),
-                    ),
-                  ),
-                ],
+                ),
               ),
               const SizedBox(height: 24),
 
@@ -191,16 +190,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     const SizedBox(height: 4),
                     DropdownButtonHideUnderline(
                       child: DropdownButton<String>(
-                        value: _selectedCity,
+                        value: _viewModel.selectedCity,
                         isExpanded: true,
-                        items: _cities.map((c) {
+                        items: _viewModel.cities.map((c) {
                           return DropdownMenuItem(
                             value: c,
                             child: Text(c, style: AppTypography.sans(fontSize: 13, color: AppColors.textPrimary)),
                           );
                         }).toList(),
                         onChanged: (val) {
-                          if (val != null) setState(() => _selectedCity = val);
+                          if (val != null) _viewModel.selectCity(val);
                         },
                       ),
                     ),
@@ -218,16 +217,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              Row(
-                children: _skills.map((skill) {
-                  final isSel = _skillLevel == skill;
+              Wrap(
+                runSpacing: 8,
+                children: EditProfileViewModel.skills.map((skill) {
+                  final isSel = _viewModel.skillLevel == skill;
                   return Padding(
                     padding: const EdgeInsets.only(right: 8.0),
                     child: ChoiceChip(
                       label: Text(skill),
                       selected: isSel,
                       onSelected: (val) {
-                        if (val) setState(() => _skillLevel = skill);
+                        if (val) _viewModel.selectSkill(skill);
                       },
                       backgroundColor: AppColors.surface,
                       selectedColor: AppColors.primary,
@@ -252,16 +252,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              Row(
-                children: _categories.map((cat) {
-                  final isSel = _favCategory == cat;
+              Wrap(
+                runSpacing: 8,
+                children: EditProfileViewModel.categories.map((cat) {
+                  final isSel = _viewModel.favoriteCategory == cat;
                   return Padding(
                     padding: const EdgeInsets.only(right: 8.0),
                     child: ChoiceChip(
                       label: Text(cat),
                       selected: isSel,
                       onSelected: (val) {
-                        if (val) setState(() => _favCategory = cat);
+                        if (val) _viewModel.selectCategory(cat);
                       },
                       backgroundColor: AppColors.surface,
                       selectedColor: AppColors.sage,
@@ -282,7 +283,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 width: double.infinity,
                 height: 50,
                 child: ElevatedButton(
-                  onPressed: _isSaving
+                  onPressed: _viewModel.isSaving
                       ? null
                       : () async {
                           final trimmedName = _nameController.text.trim();
@@ -295,37 +296,34 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                             );
                             return;
                           }
-                          setState(() => _isSaving = true);
-                          try {
+                          final err = await _viewModel.saveProfile(() async {
                             await widget.onSave(
                               trimmedName,
                               _bioController.text.trim(),
-                              _selectedCity,
+                              _viewModel.selectedCity,
                               _phoneController.text.trim(),
-                              _skillLevel,
-                              _favCategory,
+                              _viewModel.skillLevel,
+                              _viewModel.favoriteCategory,
+                              _newPhoto,
                             );
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Profile updated successfully! ✿'),
-                                backgroundColor: AppColors.primary,
-                              ),
-                            );
-                            widget.onBack();
-                          } catch (e) {
-                            if (!context.mounted) return;
+                          });
+                          if (!context.mounted) return;
+                          if (err != null) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: Text(e.toString()),
+                                content: Text(err),
                                 backgroundColor: const Color(0xFFD32F2F),
                               ),
                             );
-                          } finally {
-                            if (mounted) {
-                              setState(() => _isSaving = false);
-                            }
+                            return;
                           }
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Profile updated successfully! ✿'),
+                              backgroundColor: AppColors.primary,
+                            ),
+                          );
+                          widget.onBack();
                         },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primary,
@@ -333,7 +331,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       borderRadius: BorderRadius.circular(16),
                     ),
                   ),
-                  child: _isSaving
+                  child: _viewModel.isSaving
                       ? const SizedBox(
                           width: 20,
                           height: 20,
@@ -356,6 +354,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               const SizedBox(height: 16),
             ],
           ),
+            );
+          },
         ),
       ),
     );

@@ -19,7 +19,30 @@ service cloud.firestore {
     function isApprovedVendor() {
       return isSignedIn()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['vendor', 'admin'];
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['vendor', 'admin']
+        && notBlocked();
+    }
+
+    // Admins can block an account: it may still sign in and read, but it can
+    // no longer order, review, or sell.
+    function notBlocked() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isBlocked', false) != true;
+    }
+
+    // A customer may change a product's score only together with their own
+    // review (`reviews/{uid}_{productId}`), and only by that review's rating.
+    function isOwnReviewScoreUpdate(productId) {
+      let review = /databases/$(database)/documents/reviews/$(request.auth.uid + '_' + productId);
+      let isNew = !exists(review);
+      let count = resource.data.reviewsCount;
+      let newCount = request.resource.data.reviewsCount;
+      let removed = isNew ? 0 : get(review).data.rating;
+      let expected = (count < 1 ? 0 : resource.data.rating * count - removed) + getAfter(review).data.rating;
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'reviewsCount'])
+        && newCount == (isNew ? count + 1 : (count < 1 ? 1 : count))
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && math.abs(request.resource.data.rating * newCount - expected) < 0.5;
     }
 
     // User Profiles: users/{uid}
@@ -32,13 +55,14 @@ service cloud.firestore {
       allow create: if isOwner(uid)
         && request.resource.data.uid == uid
         && request.resource.data.role == 'customer'
+        && !('isBlocked' in request.resource.data)
         && request.resource.data.keys().hasAll(['uid', 'name', 'email', 'role']);
 
       allow update: if isAdmin()
         || (
           isOwner(uid)
           && !request.resource.data.diff(resource.data).affectedKeys()
-              .hasAny(['role', 'uid', 'createdAt'])
+              .hasAny(['role', 'uid', 'createdAt', 'isBlocked'])
         );
 
       allow delete: if isAdmin();
@@ -102,12 +126,15 @@ service cloud.firestore {
         || isOwner(vendorId)
         || isAdmin();
 
-      allow create: if isOwner(vendorId)
-        && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.status == 'Pending'
-        && request.resource.data.rating == 0
-        && request.resource.data.totalOrders == 0
-        && request.resource.data.reviewsCount == 0;
+      allow create: if isAdmin()
+        || (
+          isOwner(vendorId)
+          && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.status == 'Pending'
+          && request.resource.data.rating == 0
+          && request.resource.data.totalOrders == 0
+          && request.resource.data.reviewsCount == 0
+        );
 
       allow update: if isAdmin()
         || (
@@ -133,6 +160,7 @@ service cloud.firestore {
       allow create: if isAdmin()
         || (
           isSignedIn()
+          && notBlocked()
           && request.resource.data.customerId == request.auth.uid
           && request.resource.data.status == 'pending'
           && request.resource.data.totalAmount is int
@@ -157,6 +185,8 @@ service cloud.firestore {
           && resource.data.customerId == request.auth.uid
           && resource.data.status == 'pending'
           && request.resource.data.status == 'cancelled'
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status', 'updatedAt'])
         );
 
       allow delete: if isAdmin();
@@ -167,6 +197,7 @@ service cloud.firestore {
       allow create: if isAdmin()
         || (
           isSignedIn()
+          && notBlocked()
           && request.resource.data.customerId == request.auth.uid
           && request.resource.data.status == 'reviewing'
         );
@@ -198,31 +229,43 @@ service cloud.firestore {
       allow create: if isAdmin()
         || (
           isSignedIn()
+          && notBlocked()
           && request.resource.data.customerId == request.auth.uid
           && request.resource.data.rating >= 1
           && request.resource.data.rating <= 5
         );
-      allow update, delete: if isAdmin()
-        || (isSignedIn() && resource.data.customerId == request.auth.uid);
+      allow update: if isAdmin()
+        || (
+          isSignedIn()
+          && notBlocked()
+          && resource.data.customerId == request.auth.uid
+          && request.resource.data.customerId == request.auth.uid
+          && request.resource.data.rating >= 1
+          && request.resource.data.rating <= 5
+        );
+      // Deleting has to correct the product score too, so admins do it.
+      allow delete: if isAdmin();
     }
 
     // Support Tickets: support_tickets/{ticketId}
     match /support_tickets/{ticketId} {
       allow create: if isSignedIn()
         && request.resource.data.uid == request.auth.uid;
-      allow read, update, delete: if isAdmin()
+      allow read: if isAdmin()
         || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow update, delete: if isAdmin();
     }
 
     // Products & Crochet Patterns: products/{productId}
-    // - Only approved vendors (or admins) can create/update/delete their own listings.
+    // - Approved vendors manage their own listings; admins manage every listing.
+    // - `hiddenByAdmin` and `vendorSuspended` can only be changed by admins.
     // - Seed documents can be migrated once with deterministic IDs.
     match /products/{productId} {
       allow read: if isSignedIn();
 
       allow create: if (
           isApprovedVendor()
-          && request.resource.data.vendorId == request.auth.uid
+          && (request.resource.data.vendorId == request.auth.uid || isAdmin())
           && request.resource.data.keys().hasAll([
             'vendorId',
             'maker',
@@ -234,6 +277,10 @@ service cloud.firestore {
           && request.resource.data.price is int
           && request.resource.data.price >= 0
           && request.resource.data.isPattern is bool
+          && (
+            isAdmin()
+            || !request.resource.data.keys().hasAny(['hiddenByAdmin', 'vendorSuspended'])
+          )
         )
         || (
           isSignedIn()
@@ -247,8 +294,12 @@ service cloud.firestore {
           isApprovedVendor()
           && resource.data.vendorId == request.auth.uid
           && !request.resource.data.diff(resource.data).affectedKeys()
-              .hasAny(['vendorId', 'createdAt'])
-        );
+              .hasAny([
+                'vendorId', 'createdAt', 'hiddenByAdmin', 'vendorSuspended',
+                'rating', 'reviewsCount'
+              ])
+        )
+        || (isSignedIn() && notBlocked() && isOwnReviewScoreUpdate(productId));
 
       allow delete: if isAdmin()
         || (isApprovedVendor() && resource.data.vendorId == request.auth.uid);

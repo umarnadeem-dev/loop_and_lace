@@ -4,6 +4,7 @@ import '../../models/app_models.dart';
 import '../../services/auth_service.dart';
 import '../../services/cart_wishlist_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_catalog_viewmodels.dart';
 import '../../widgets/crochet_image.dart';
 
 class WishlistScreen extends StatefulWidget {
@@ -25,11 +26,7 @@ class WishlistScreen extends StatefulWidget {
 }
 
 class _WishlistScreenState extends State<WishlistScreen> {
-  late Stream<List<ProductItem>> _wishlistStream;
-  String? _busyProductId;
-
-  CartWishlistService get _service =>
-      widget.cartWishlistService ?? CartWishlistService.instance;
+  late final WishlistViewModel _viewModel;
 
   String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
       ? widget.uid!.trim()
@@ -38,52 +35,41 @@ class _WishlistScreenState extends State<WishlistScreen> {
   @override
   void initState() {
     super.initState();
-    _wishlistStream = _service.watchWishlist(_resolvedUid);
+    _viewModel = WishlistViewModel(
+      uid: _resolvedUid,
+      cartWishlistService: widget.cartWishlistService,
+    );
   }
 
   @override
   void didUpdateWidget(covariant WishlistScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.uid != widget.uid ||
-        oldWidget.cartWishlistService != widget.cartWishlistService) {
-      _wishlistStream = _service.watchWishlist(_resolvedUid);
-    }
+    _viewModel.updateUid(_resolvedUid);
+  }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
   Future<void> _removeItem(ProductItem item) async {
-    setState(() => _busyProductId = item.id);
-    try {
-      await _service.removeFromWishlist(uid: _resolvedUid, productId: item.id);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${item.title} removed from wishlist'),
-          duration: const Duration(seconds: 1),
-          backgroundColor: AppColors.primary,
-        ),
-      );
-    } on CartWishlistException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: const Color(0xFFD32F2F),
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _busyProductId = null);
-      }
-    }
+    final error = await _viewModel.removeFavorite(item);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(error ?? '${item.title} removed from wishlist'),
+        duration: const Duration(seconds: 1),
+        backgroundColor:
+            error == null ? AppColors.primary : const Color(0xFFD32F2F),
+      ),
+    );
   }
 
   Future<void> _addToCart(ProductItem item) async {
-    setState(() => _busyProductId = item.id);
-    try {
-      if (_resolvedUid.isNotEmpty && _service.isAvailable) {
-        await _service.addToCart(uid: _resolvedUid, product: item);
-      }
-      if (!mounted) return;
+    final error = await _viewModel.addToCart(item);
+    if (!mounted) return;
+    if (error == null) {
       widget.onAddToCart(item);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -92,18 +78,13 @@ class _WishlistScreenState extends State<WishlistScreen> {
           backgroundColor: AppColors.primary,
         ),
       );
-    } on CartWishlistException catch (e) {
-      if (!mounted) return;
+    } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(e.message),
+          content: Text(error),
           backgroundColor: const Color(0xFFD32F2F),
         ),
       );
-    } finally {
-      if (mounted) {
-        setState(() => _busyProductId = null);
-      }
     }
   }
 
@@ -114,11 +95,10 @@ class _WishlistScreenState extends State<WishlistScreen> {
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-          child: StreamBuilder<List<ProductItem>>(
-            stream: _wishlistStream,
-            builder: (context, snapshot) {
-              final items = snapshot.data ?? const <ProductItem>[];
-
+          child: ListenableBuilder(
+            listenable: _viewModel,
+            builder: (context, _) {
+              final items = _viewModel.items;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -155,69 +135,60 @@ class _WishlistScreenState extends State<WishlistScreen> {
                   ),
                   const SizedBox(height: 20),
                   Expanded(
-                    child: Builder(
-                      builder: (context) {
-                        if (snapshot.connectionState ==
-                                ConnectionState.waiting &&
-                            !snapshot.hasData) {
-                          return const Center(
+                    child: _viewModel.isLoading
+                        ? const Center(
                             child: CircularProgressIndicator(
                               color: AppColors.primary,
                             ),
-                          );
-                        }
-                        if (snapshot.hasError) {
-                          return Center(
-                            child: Text(
-                              'Unable to load your wishlist right now.',
-                              style: AppTypography.sans(
-                                fontSize: 13,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                          );
-                        }
-                        if (items.isEmpty) {
-                          return Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.favorite_border,
-                                  size: 46,
-                                  color: AppColors.textMuted,
-                                ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  'Your wishlist is empty',
-                                  style: AppTypography.serif(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.bold,
-                                    color: AppColors.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  'Tap the heart icon on any handmade item to save it here.',
-                                  textAlign: TextAlign.center,
+                          )
+                        : _viewModel.hasError
+                            ? Center(
+                                child: Text(
+                                  'Unable to load your wishlist right now.',
                                   style: AppTypography.sans(
-                                    fontSize: 12,
+                                    fontSize: 13,
                                     color: AppColors.textSecondary,
                                   ),
                                 ),
-                              ],
-                            ),
-                          );
-                        }
-                        return ListView.separated(
-                          itemCount: items.length,
-                          separatorBuilder: (context, index) =>
-                              const SizedBox(height: 12),
-                          itemBuilder: (context, index) =>
-                              _buildWishlistItem(items[index]),
-                        );
-                      },
-                    ),
+                              )
+                            : items.isEmpty
+                                ? Center(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.favorite_border,
+                                          size: 46,
+                                          color: AppColors.textMuted,
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          'Your wishlist is empty',
+                                          style: AppTypography.serif(
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.textPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          'Tap the heart icon on any handmade item to save it here.',
+                                          textAlign: TextAlign.center,
+                                          style: AppTypography.sans(
+                                            fontSize: 12,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : ListView.separated(
+                                    itemCount: items.length,
+                                    separatorBuilder: (context, index) =>
+                                        const SizedBox(height: 12),
+                                    itemBuilder: (context, index) =>
+                                        _buildWishlistItem(items[index]),
+                                  ),
                   ),
                   Container(
                     margin: const EdgeInsets.symmetric(vertical: 12),
@@ -267,7 +238,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
   }
 
   Widget _buildWishlistItem(ProductItem item) {
-    final isBusy = _busyProductId == item.id;
+    final isBusy = _viewModel.busyProductId == item.id;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(

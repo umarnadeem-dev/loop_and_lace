@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../services/auth_service.dart';
 import '../../services/engagement_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_account_viewmodels.dart';
 
 class HelpSupportScreen extends StatefulWidget {
   final String? uid;
@@ -26,10 +27,8 @@ class HelpSupportScreen extends StatefulWidget {
 class _HelpSupportScreenState extends State<HelpSupportScreen> {
   final TextEditingController _searchController = TextEditingController();
   final TextEditingController _ticketController = TextEditingController();
-  bool _isSending = false;
+  late final HelpSupportViewModel _viewModel;
 
-  EngagementService get _service =>
-      widget.engagementService ?? EngagementService.instance;
   String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
       ? widget.uid!.trim()
       : (AuthService.instance.currentUser?.uid ?? '');
@@ -37,56 +36,26 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
       ? widget.userEmail!.trim()
       : (AuthService.instance.currentUser?.email ?? '');
 
-  final List<Map<String, dynamic>> _faqs = [
-    {
-      'question': 'How do custom crochet orders work?',
-      'answer':
-          'You specify your desired colors, measurements, and reference photos in the Custom Order screen. Our verified Pakistani artisans review your request and send a tailored quote with expected completion time.',
-      'category': 'Custom Orders',
-    },
-    {
-      'question': 'What are the delivery times and charges across Pakistan?',
-      'answer':
-          'Standard delivery takes 3-5 working days via Trax/TCS for Rs 250 flat nationwide. Express delivery takes 1-2 days for Rs 450. Since each handmade piece is crocheted with care, maker crafting times vary (usually 3 to 7 days).',
-      'category': 'Shipping',
-    },
-    {
-      'question': 'Are the crochet patterns beginner-friendly?',
-      'answer':
-          'Yes! Loop & Lace is designed for crafters of all skill levels. Every pattern step includes helpful crafting tips alongside universal crochet abbreviations (sc, inc, dec, ch).',
-      'category': 'Patterns',
-    },
-    {
-      'question': 'How should I wash and care for my handmade crochet pieces?',
-      'answer':
-          'Always hand wash in lukewarm or cold water using mild baby detergent or wool wash. Do not wring or tumble dry. Gently press excess water with a towel and lay flat to dry in shade to maintain shape.',
-      'category': 'Care & Returns',
-    },
-    {
-      'question': 'Can I pay via Cash on Delivery (COD) or JazzCash?',
-      'answer':
-          'Yes, we support Cash on Delivery nationwide as well as JazzCash, EasyPaisa, and debit/credit cards through our secure artisan escrow system.',
-      'category': 'Payments',
-    },
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _viewModel = HelpSupportViewModel(
+      uid: _resolvedUid,
+      email: _resolvedEmail,
+      engagementService: widget.engagementService,
+    );
+  }
 
   @override
   void dispose() {
     _searchController.dispose();
     _ticketController.dispose();
+    _viewModel.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final query = _searchController.text.trim().toLowerCase();
-    final filteredFaqs = _faqs.where((faq) {
-      final matchesQuery = query.isEmpty ||
-          faq['question'].toString().toLowerCase().contains(query) ||
-          faq['answer'].toString().toLowerCase().contains(query);
-      return matchesQuery;
-    }).toList();
-
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -107,21 +76,26 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
         centerTitle: false,
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Search Bar
-              Container(
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.borderLight),
-                ),
-                child: TextField(
-                  controller: _searchController,
-                  onChanged: (val) => setState(() {}),
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final filteredFaqs = _viewModel.filteredFaqs;
+            final isSending = _viewModel.isSending;
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Search Bar
+                  Container(
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: AppColors.borderLight),
+                    ),
+                    child: TextField(
+                      controller: _searchController,
+                      onChanged: _viewModel.setSearchQuery,
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.search, size: 20, color: AppColors.textMuted),
                     hintText: 'Search questions, shipping, care tips...',
@@ -281,7 +255,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
                       width: double.infinity,
                       height: 44,
                       child: ElevatedButton(
-                        onPressed: _isSending
+                        onPressed: isSending
                             ? null
                             : () async {
                                 final msg = _ticketController.text.trim();
@@ -296,14 +270,9 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
                                   );
                                   return;
                                 }
-                                setState(() => _isSending = true);
-                                try {
-                                  await _service.submitSupportTicket(
-                                    uid: _resolvedUid,
-                                    email: _resolvedEmail,
-                                    message: msg,
-                                  );
-                                  if (!context.mounted) return;
+                                final error = await _viewModel.submitTicket(msg);
+                                if (!context.mounted) return;
+                                if (error == null) {
                                   _ticketController.clear();
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(
@@ -313,18 +282,13 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
                                       backgroundColor: AppColors.sage,
                                     ),
                                   );
-                                } on EngagementException catch (e) {
-                                  if (!context.mounted) return;
+                                } else {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
-                                      content: Text(e.message),
+                                      content: Text(error),
                                       backgroundColor: const Color(0xFFD32F2F),
                                     ),
                                   );
-                                } finally {
-                                  if (mounted) {
-                                    setState(() => _isSending = false);
-                                  }
                                 }
                               },
                         style: ElevatedButton.styleFrom(
@@ -333,7 +297,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                        child: _isSending
+                        child: isSending
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,
@@ -354,9 +318,65 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
                   ],
                 ),
               ),
+              if (_viewModel.tickets.isNotEmpty) ...[
+                const SizedBox(height: 24),
+                Text(
+                  'Your messages',
+                  style: AppTypography.serif(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                for (final ticket in _viewModel.tickets)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: AppColors.borderLight),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${ticket.isOpen ? 'Waiting for a reply' : 'Resolved'} • ${ticket.timeAgo}',
+                          style: AppTypography.sans(
+                            fontSize: 11,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          ticket.message,
+                          style: AppTypography.sans(
+                            fontSize: 13,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        if (ticket.adminReply.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            'Support: ${ticket.adminReply}',
+                            style: AppTypography.sans(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.sageDark,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+              ],
               const SizedBox(height: 20),
             ],
           ),
+        );
+          },
         ),
       ),
     );

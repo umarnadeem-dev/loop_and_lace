@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../../models/app_models.dart';
-import '../../models/catalog_models.dart';
-import '../../models/marketplace_models.dart';
 import '../../services/auth_service.dart';
 import '../../services/catalog_service.dart';
 import '../../services/engagement_service.dart';
 import '../../services/order_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/vendor_viewmodels.dart';
 
 class VendorDashboardScreen extends StatefulWidget {
   final String? vendorId;
@@ -40,15 +39,7 @@ class VendorDashboardScreen extends StatefulWidget {
 }
 
 class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
-  late Stream<List<OrderRecord>> _ordersStream;
-  late Stream<List<CatalogListing>> _catalogStream;
-  late Stream<List<ProductReview>> _reviewsStream;
-
-  OrderService get _orderService => widget.orderService ?? OrderService.instance;
-  CatalogService get _catalogService =>
-      widget.catalogService ?? CatalogService.instance;
-  EngagementService get _engagementService =>
-      widget.engagementService ?? EngagementService.instance;
+  late final VendorDashboardViewModel _viewModel;
 
   String get _resolvedVendorId => widget.vendorId?.trim().isNotEmpty == true
       ? widget.vendorId!.trim()
@@ -57,29 +48,28 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
   @override
   void initState() {
     super.initState();
-    _initStreams();
-  }
-
-  void _initStreams() {
-    _ordersStream = _orderService.watchVendorOrders(
-      _resolvedVendorId,
-      studioName: widget.studioName,
-    );
-    _catalogStream =
-        _catalogService.watchListings(vendorId: _resolvedVendorId);
-    _reviewsStream = _engagementService.watchReviews(
+    _viewModel = VendorDashboardViewModel(
       vendorId: _resolvedVendorId,
-      makerName: widget.studioName,
+      studioName: widget.studioName,
+      orderService: widget.orderService,
+      catalogService: widget.catalogService,
+      engagementService: widget.engagementService,
     );
   }
 
   @override
   void didUpdateWidget(covariant VendorDashboardScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.vendorId != widget.vendorId ||
-        oldWidget.studioName != widget.studioName) {
-      _initStreams();
-    }
+    _viewModel.updateScope(
+      vendorId: _resolvedVendorId,
+      studioName: widget.studioName,
+    );
+  }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
   String _formatRs(int amount) {
@@ -91,30 +81,15 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: StreamBuilder<List<OrderRecord>>(
-          stream: _ordersStream,
-          builder: (context, orderSnap) {
-            final orders = orderSnap.data ?? const <OrderRecord>[];
-            final activeEarnings = orders
-                .where((o) => o.status != OrderStatus.cancelled)
-                .fold<int>(0, (sum, o) => sum + o.totalAmount);
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final orders = _viewModel.orders;
+            final activeEarnings = _viewModel.activeEarnings;
+            final listings = _viewModel.listings;
+            final avgRating = _viewModel.averageRating;
 
-            return StreamBuilder<List<CatalogListing>>(
-              stream: _catalogStream,
-              builder: (context, catalogSnap) {
-                final listings = catalogSnap.data ?? const <CatalogListing>[];
-
-                return StreamBuilder<List<ProductReview>>(
-                  stream: _reviewsStream,
-                  builder: (context, reviewSnap) {
-                    final reviews = reviewSnap.data ?? const <ProductReview>[];
-                    final avgRating = reviews.isNotEmpty
-                        ? (reviews.fold<double>(0, (s, r) => s + r.rating) /
-                                reviews.length)
-                            .toStringAsFixed(1)
-                        : '5.0';
-
-                    return SingleChildScrollView(
+            return SingleChildScrollView(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 20.0,
                         vertical: 12.0,
@@ -220,7 +195,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
                                     ),
                                     const SizedBox(width: 4),
                                     Text(
-                                      '${orders.where((o) => o.status != OrderStatus.cancelled).length} active/completed orders',
+                                      '${_viewModel.activeOrderCount} active/completed orders',
                                       style: AppTypography.sans(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
@@ -403,10 +378,6 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
                         ],
                       ),
                     );
-                  },
-                );
-              },
-            );
           },
         ),
       ),

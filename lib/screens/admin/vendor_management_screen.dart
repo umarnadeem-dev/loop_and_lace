@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import '../../models/user_profile.dart';
 import '../../services/admin_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/admin_viewmodels.dart';
+import '../../widgets/profile_avatar.dart';
+import 'admin_widgets.dart';
 
 class VendorManagementScreen extends StatefulWidget {
   final VoidCallback onNotificationTap;
@@ -19,98 +22,96 @@ class VendorManagementScreen extends StatefulWidget {
 }
 
 class _VendorManagementScreenState extends State<VendorManagementScreen> {
-  String _selectedFilter = 'All';
-  final List<String> _filters = ['All', 'Active', 'Pending', 'Suspended'];
   final TextEditingController _searchController = TextEditingController();
-  late Stream<List<VendorApplication>> _vendorsStream;
-  bool _isUpdating = false;
-
-  AdminService get _service => widget.adminService ?? AdminService.instance;
+  late final VendorManagementViewModel _viewModel;
 
   @override
   void initState() {
     super.initState();
-    _vendorsStream = _service.watchVendors();
+    _viewModel = VendorManagementViewModel(adminService: widget.adminService);
   }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _viewModel.dispose();
     super.dispose();
   }
 
   Future<void> _approve(VendorApplication vendor) async {
-    setState(() => _isUpdating = true);
-    try {
-      await _service.approveVendor(vendor);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${vendor.studioName} approved as Active vendor!'),
-          backgroundColor: AppColors.sage,
+    final error = await _viewModel.approveVendor(vendor);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          error ?? '${vendor.studioName} approved as Active vendor!',
         ),
-      );
-    } on AdminException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: const Color(0xFFD32F2F),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _isUpdating = false);
-    }
+        backgroundColor:
+            error == null ? AppColors.sage : const Color(0xFFD32F2F),
+      ),
+    );
+  }
+
+  Future<void> _edit(VendorApplication vendor) async {
+    final values = await showAdminTextDialog(
+      context,
+      title: 'Edit Studio',
+      fields: {
+        'Studio name': vendor.studioName,
+        'City': vendor.location,
+        'About': vendor.bio,
+      },
+      multiline: const {'About'},
+    );
+    if (values == null) return;
+    final error = await _viewModel.updateVendor(
+      vendor,
+      studioName: values[0],
+      location: values[1],
+      bio: values[2],
+    );
+    if (mounted) showAdminResult(context, error, 'Studio updated.');
+  }
+
+  Future<void> _delete(VendorApplication vendor) async {
+    final confirmed = await confirmAdminAction(
+      context,
+      title: 'Delete Studio',
+      message:
+          'Delete "${vendor.studioName}"? Its owner becomes a customer again and its listings are taken off sale.',
+    );
+    if (!confirmed) return;
+    final error = await _viewModel.deleteVendor(vendor);
+    if (mounted) showAdminResult(context, error, 'Studio deleted.');
   }
 
   Future<void> _suspend(VendorApplication vendor) async {
-    setState(() => _isUpdating = true);
-    try {
-      await _service.suspendOrRejectVendor(vendor);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${vendor.studioName} set to Suspended.'),
-          backgroundColor: AppColors.primary,
+    final error = await _viewModel.suspendVendor(vendor);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          error ?? '${vendor.studioName} set to Suspended.',
         ),
-      );
-    } on AdminException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: const Color(0xFFD32F2F),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _isUpdating = false);
-    }
+        backgroundColor:
+            error == null ? AppColors.primary : const Color(0xFFD32F2F),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final query = _searchController.text.trim().toLowerCase();
-
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-          child: StreamBuilder<List<VendorApplication>>(
-            stream: _vendorsStream,
-            builder: (context, snapshot) {
-              final allVendors = snapshot.data ?? const <VendorApplication>[];
-              final activeCount = allVendors.where((v) => v.isActive).length;
-              final pendingCount = allVendors.where((v) => v.isPending).length;
-
-              final filtered = allVendors.where((v) {
-                final matchesFilter = _selectedFilter == 'All' ||
-                    v.status.toLowerCase() == _selectedFilter.toLowerCase();
-                final matchesSearch = query.isEmpty ||
-                    v.studioName.toLowerCase().contains(query) ||
-                    v.location.toLowerCase().contains(query);
-                return matchesFilter && matchesSearch;
-              }).toList();
+          child: ListenableBuilder(
+            listenable: _viewModel,
+            builder: (context, _) {
+              final activeCount = _viewModel.activeCount;
+              final pendingCount = _viewModel.pendingCount;
+              final filtered = _viewModel.filteredVendors;
 
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -178,7 +179,7 @@ class _VendorManagementScreenState extends State<VendorManagementScreen> {
 
                   TextField(
                     controller: _searchController,
-                    onChanged: (_) => setState(() {}),
+                    onChanged: _viewModel.setSearchQuery,
                     decoration: InputDecoration(
                       isDense: true,
                       hintText: 'Search vendors by studio or city...',
@@ -200,19 +201,15 @@ class _VendorManagementScreenState extends State<VendorManagementScreen> {
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
-                      children: _filters.map((filter) {
-                        final isSelected = _selectedFilter == filter;
+                      children: VendorManagementViewModel.filters.map((filter) {
+                        final isSelected = _viewModel.selectedFilter == filter;
                         return Padding(
                           padding: const EdgeInsets.only(right: 8.0),
                           child: ChoiceChip(
                             label: Text(filter),
                             selected: isSelected,
                             onSelected: (selected) {
-                              if (selected) {
-                                setState(() {
-                                  _selectedFilter = filter;
-                                });
-                              }
+                              if (selected) _viewModel.setFilter(filter);
                             },
                             labelStyle: AppTypography.sans(
                               fontSize: 12,
@@ -245,7 +242,7 @@ class _VendorManagementScreenState extends State<VendorManagementScreen> {
                   ),
                   const SizedBox(height: 12),
 
-                  if (_isUpdating) ...[
+                  if (_viewModel.isUpdating) ...[
                     const LinearProgressIndicator(
                       color: AppColors.primary,
                       backgroundColor: AppColors.blush,
@@ -256,16 +253,14 @@ class _VendorManagementScreenState extends State<VendorManagementScreen> {
                   Expanded(
                     child: Builder(
                       builder: (context) {
-                        if (snapshot.connectionState ==
-                                ConnectionState.waiting &&
-                            !snapshot.hasData) {
+                        if (_viewModel.isLoading) {
                           return const Center(
                             child: CircularProgressIndicator(
                               color: AppColors.primary,
                             ),
                           );
                         }
-                        if (snapshot.hasError) {
+                        if (_viewModel.hasError) {
                           return Center(
                             child: Text(
                               'Unable to load vendor applications right now.',
@@ -308,9 +303,6 @@ class _VendorManagementScreenState extends State<VendorManagementScreen> {
   }
 
   Widget _buildVendorListItem(VendorApplication vendor) {
-    final letter = vendor.studioName.isNotEmpty
-        ? vendor.studioName[0].toUpperCase()
-        : 'S';
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -320,24 +312,7 @@ class _VendorManagementScreenState extends State<VendorManagementScreen> {
       ),
       child: Row(
         children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: AppColors.blush,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Center(
-              child: Text(
-                letter,
-                style: AppTypography.sans(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
-                ),
-              ),
-            ),
-          ),
+          ProfileAvatar(name: vendor.studioName, imagePath: vendor.imagePath),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -395,7 +370,8 @@ class _VendorManagementScreenState extends State<VendorManagementScreen> {
                     size: 16,
                     color: Color(0xFFD32F2F),
                   ),
-                  onPressed: _isUpdating ? null : () => _suspend(vendor),
+                  onPressed:
+                      _viewModel.isUpdating ? null : () => _suspend(vendor),
                 ),
               ],
             )
@@ -403,7 +379,8 @@ class _VendorManagementScreenState extends State<VendorManagementScreen> {
             Row(
               children: [
                 GestureDetector(
-                  onTap: _isUpdating ? null : () => _suspend(vendor),
+                  onTap:
+                      _viewModel.isUpdating ? null : () => _suspend(vendor),
                   child: Container(
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
@@ -420,7 +397,8 @@ class _VendorManagementScreenState extends State<VendorManagementScreen> {
                 ),
                 const SizedBox(width: 8),
                 GestureDetector(
-                  onTap: _isUpdating ? null : () => _approve(vendor),
+                  onTap:
+                      _viewModel.isUpdating ? null : () => _approve(vendor),
                   child: Container(
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
@@ -464,10 +442,22 @@ class _VendorManagementScreenState extends State<VendorManagementScreen> {
                     size: 18,
                     color: AppColors.sage,
                   ),
-                  onPressed: _isUpdating ? null : () => _approve(vendor),
+                  onPressed:
+                      _viewModel.isUpdating ? null : () => _approve(vendor),
                 ),
               ],
             ),
+          PopupMenuButton<String>(
+            tooltip: 'Manage studio',
+            enabled: !_viewModel.isUpdating,
+            icon: const Icon(Icons.more_vert, size: 18),
+            onSelected: (action) =>
+                action == 'edit' ? _edit(vendor) : _delete(vendor),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'edit', child: Text('Edit studio')),
+              PopupMenuItem(value: 'delete', child: Text('Delete studio')),
+            ],
+          ),
         ],
       ),
     );

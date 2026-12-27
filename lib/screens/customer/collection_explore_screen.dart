@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../models/app_models.dart';
-import '../../models/catalog_models.dart';
 import '../../services/auth_service.dart';
 import '../../services/cart_wishlist_service.dart';
 import '../../services/catalog_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_catalog_viewmodels.dart';
 import '../../widgets/crochet_image.dart';
 
 class CollectionExploreScreen extends StatefulWidget {
@@ -33,15 +33,8 @@ class CollectionExploreScreen extends StatefulWidget {
 }
 
 class _CollectionExploreScreenState extends State<CollectionExploreScreen> {
-  String _selectedFilter = 'All';
-  final List<String> _filters = ['All', 'Handmade', 'Patterns'];
-  late Stream<List<CatalogListing>> _listingsStream;
-  late Stream<Set<String>> _favoriteIdsStream;
+  late final CollectionExploreViewModel _viewModel;
 
-  CatalogService get _catalogService =>
-      widget.catalogService ?? CatalogService.instance;
-  CartWishlistService get _cartWishlistService =>
-      widget.cartWishlistService ?? CartWishlistService.instance;
   String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
       ? widget.uid!.trim()
       : (AuthService.instance.currentUser?.uid ?? '');
@@ -49,20 +42,29 @@ class _CollectionExploreScreenState extends State<CollectionExploreScreen> {
   @override
   void initState() {
     super.initState();
-    _listingsStream = _catalogService.watchListings();
-    _favoriteIdsStream = _cartWishlistService.watchFavoriteIds(_resolvedUid);
+    _viewModel = CollectionExploreViewModel(
+      uid: _resolvedUid,
+      catalogService: widget.catalogService,
+      cartWishlistService: widget.cartWishlistService,
+    );
+  }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
         backgroundColor: AppColors.background,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new, size: 18, color: AppColors.textPrimary),
+          icon: const Icon(Icons.arrow_back_ios_new,
+              size: 18, color: AppColors.textPrimary),
           onPressed: widget.onBack,
         ),
         title: Text(
@@ -76,11 +78,25 @@ class _CollectionExploreScreenState extends State<CollectionExploreScreen> {
         centerTitle: false,
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final filteredItems = _viewModel.filteredItems
+                .where(
+                  (p) =>
+                      p.title.toLowerCase().contains('granny') ||
+                      p.category == 'Wearables' ||
+                      p.category == 'Bags' ||
+                      p.category == 'Blankets',
+                )
+                .toList();
+            final favIds = _viewModel.favoriteIds;
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
               // Editorial Hero Card
               Container(
                 width: double.infinity,
@@ -164,15 +180,15 @@ class _CollectionExploreScreenState extends State<CollectionExploreScreen> {
 
               // Filter Chips
               Row(
-                children: _filters.map((filter) {
-                  final isSel = _selectedFilter == filter;
+                children: CollectionExploreViewModel.filters.map((filter) {
+                  final isSel = _viewModel.selectedFilter == filter;
                   return Padding(
                     padding: const EdgeInsets.only(right: 8.0),
                     child: ChoiceChip(
                       label: Text(filter),
                       selected: isSel,
                       onSelected: (val) {
-                        if (val) setState(() => _selectedFilter = filter);
+                        if (val) _viewModel.selectFilter(filter);
                       },
                       backgroundColor: AppColors.surface,
                       selectedColor: AppColors.primary,
@@ -195,105 +211,73 @@ class _CollectionExploreScreenState extends State<CollectionExploreScreen> {
               const SizedBox(height: 16),
 
               // Curated Grid (real-time from Firestore `products`)
-              StreamBuilder<List<CatalogListing>>(
-                stream: _listingsStream,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting &&
-                      !snapshot.hasData) {
-                    return const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 32),
-                      child: Center(
-                        child: CircularProgressIndicator(
-                          color: AppColors.primary,
-                        ),
+              if (_viewModel.isLoading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 32),
+                  child: Center(
+                    child: CircularProgressIndicator(
+                      color: AppColors.primary,
+                    ),
+                  ),
+                )
+              else if (_viewModel.hasError)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: Center(
+                    child: Text(
+                      'Unable to load collection items right now.',
+                      style: AppTypography.sans(
+                        fontSize: 13,
+                        color: AppColors.textSecondary,
                       ),
-                    );
-                  }
-
-                  if (snapshot.hasError) {
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 24),
-                      child: Center(
-                        child: Text(
-                          'Unable to load collection items right now.',
-                          style: AppTypography.sans(
-                            fontSize: 13,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
+                    ),
+                  ),
+                )
+              else
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${filteredItems.length} featured pieces in this drop',
+                      style: AppTypography.sans(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
                       ),
-                    );
-                  }
-
-                  final allCollectionItems = (snapshot.data ?? const [])
-                      .where(
-                        (p) =>
-                            p.title.toLowerCase().contains('granny') ||
-                            p.category == 'Wearables' ||
-                            p.category == 'Bags' ||
-                            p.category == 'Blankets',
-                      )
-                      .map((e) => e.toProductItem())
-                      .toList();
-
-                  final filteredItems = allCollectionItems.where((item) {
-                    if (_selectedFilter == 'Handmade') return !item.isPattern;
-                    if (_selectedFilter == 'Patterns') return item.isPattern;
-                    return true;
-                  }).toList();
-
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${filteredItems.length} featured pieces in this drop',
-                        style: AppTypography.sans(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      if (filteredItems.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 28),
-                          child: Center(
-                            child: Text(
-                              'No pieces available in this filter yet.',
-                              style: AppTypography.sans(
-                                fontSize: 13,
-                                color: AppColors.textSecondary,
-                              ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (filteredItems.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Center(
+                          child: Text(
+                            'No pieces available in this filter yet.',
+                            style: AppTypography.sans(
+                              fontSize: 13,
+                              color: AppColors.textSecondary,
                             ),
                           ),
-                        )
-                      else
-                        StreamBuilder<Set<String>>(
-                          stream: _favoriteIdsStream,
-                          builder: (context, favSnap) {
-                            final favIds = favSnap.data ?? const <String>{};
-                            return GridView.builder(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 2,
-                                crossAxisSpacing: 14,
-                                mainAxisSpacing: 14,
-                                childAspectRatio: 0.72,
-                              ),
-                              itemCount: filteredItems.length,
-                              itemBuilder: (context, index) {
-                                final item = filteredItems[index];
-                                item.isFavorite = favIds.contains(item.id);
-                                return _buildCollectionCard(item);
-                              },
-                            );
-                          },
                         ),
-                    ],
-                  );
-                },
-              ),
+                      )
+                    else
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          crossAxisSpacing: 14,
+                          mainAxisSpacing: 14,
+                          childAspectRatio: 0.72,
+                        ),
+                        itemCount: filteredItems.length,
+                        itemBuilder: (context, index) {
+                          final item = filteredItems[index];
+                          item.isFavorite = favIds.contains(item.id);
+                          return _buildCollectionCard(item);
+                        },
+                      ),
+                  ],
+                ),
               const SizedBox(height: 22),
 
               // Bespoke Call-to-action at bottom
@@ -348,6 +332,8 @@ class _CollectionExploreScreenState extends State<CollectionExploreScreen> {
               const SizedBox(height: 20),
             ],
           ),
+        );
+          },
         ),
       ),
     );
@@ -405,18 +391,13 @@ class _CollectionExploreScreenState extends State<CollectionExploreScreen> {
                     right: 8,
                     child: GestureDetector(
                       onTap: () async {
-                        if (_resolvedUid.isEmpty ||
-                            !_cartWishlistService.isAvailable) {
-                          setState(() {
-                            product.isFavorite = !product.isFavorite;
-                          });
-                          return;
-                        }
                         try {
-                          await _cartWishlistService.toggleFavorite(
-                            uid: _resolvedUid,
-                            product: product,
-                          );
+                          final added = await _viewModel.toggleFavorite(product);
+                          if (added == null) {
+                            setState(() {
+                              product.isFavorite = !product.isFavorite;
+                            });
+                          }
                         } catch (_) {}
                       },
                       child: Container(
@@ -482,7 +463,7 @@ class _CollectionExploreScreenState extends State<CollectionExploreScreen> {
                           const Icon(Icons.star, size: 12, color: Color(0xFFECA332)),
                           const SizedBox(width: 2),
                           Text(
-                            product.rating.toString(),
+                            product.ratingText,
                             style: AppTypography.sans(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,

@@ -4,7 +4,9 @@ import '../../services/auth_service.dart';
 import '../../services/engagement_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/local_image_gallery.dart';
+import '../../viewmodels/customer_account_viewmodels.dart';
 import '../../widgets/crochet_image.dart';
+import '../../widgets/single_image_picker_sheet.dart';
 
 class CustomOrderScreen extends StatefulWidget {
   final String? uid;
@@ -37,39 +39,14 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
   final TextEditingController _budgetController =
       TextEditingController(text: 'Rs 3,000');
   final TextEditingController _dateController = TextEditingController();
+  late final CustomOrderViewModel _viewModel;
 
-  String _selectedCategory = 'Amigurumi';
-  final List<String> _categories = [
-    'Amigurumi',
-    'Wearables',
-    'Blankets',
-    'Bags',
-  ];
-
-  int _selectedColorIndex = 0;
   final List<Color> _swatchColors = [
     const Color(0xFFD4798D), // Blush Pink
     const Color(0xFF6B8F77), // Sage Green
     const Color(0xFFF3E9D2), // Cream
     const Color(0xFFDCA852), // Mustard
   ];
-  static const List<String> _swatchNames = [
-    'Blush Pink',
-    'Sage Green',
-    'Cream',
-    'Mustard',
-  ];
-  static const List<String> _swatchHex = [
-    '0xFFD4798D',
-    '0xFF6B8F77',
-    '0xFFF3E9D2',
-    '0xFFDCA852',
-  ];
-
-  String _selectedSize = 'M';
-  final List<String> _sizes = ['S', 'M', 'L'];
-  String? _referenceImagePath;
-  bool _isSubmitting = false;
 
   EngagementService get _service =>
       widget.engagementService ?? EngagementService.instance;
@@ -80,6 +57,14 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
   @override
   void initState() {
     super.initState();
+    _viewModel = CustomOrderViewModel(
+      uid: _resolvedUid,
+      customerName: widget.customerName ??
+          AuthService.displayNameOrEmail(AuthService.instance.currentUser),
+      targetVendorId: widget.targetVendorId ?? '',
+      targetMakerName: widget.targetMakerName ?? 'Any Available Maker',
+      engagementService: _service,
+    );
     final targetDate = DateTime.now().add(const Duration(days: 14));
     _dateController.text =
         '${targetDate.day}/${targetDate.month}/${targetDate.year}';
@@ -91,6 +76,7 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
     _descController.dispose();
     _budgetController.dispose();
     _dateController.dispose();
+    _viewModel.dispose();
     super.dispose();
   }
 
@@ -103,89 +89,22 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
       lastDate: now.add(const Duration(days: 365)),
     );
     if (picked != null && mounted) {
-      setState(() {
-        _dateController.text = '${picked.day}/${picked.month}/${picked.year}';
-      });
+      _dateController.text = '${picked.day}/${picked.month}/${picked.year}';
     }
   }
 
   Future<void> _pickReferencePhoto() async {
-    final selected = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (sheetCtx) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Choose Reference Inspiration',
-                  style: AppTypography.serif(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 220,
-                  child: GridView.builder(
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      crossAxisSpacing: 10,
-                      mainAxisSpacing: 10,
-                      childAspectRatio: 0.9,
-                    ),
-                    itemCount: LocalImageGallery.productImages.length +
-                        LocalImageGallery.patternImages.length,
-                    itemBuilder: (context, index) {
-                      final options = [
-                        ...LocalImageGallery.productImages,
-                        ...LocalImageGallery.patternImages,
-                      ];
-                      final opt = options[index];
-                      return GestureDetector(
-                        onTap: () => Navigator.pop(sheetCtx, opt.assetPath),
-                        child: Column(
-                          children: [
-                            Expanded(
-                              child: CrochetImage(
-                                imagePath: opt.assetPath,
-                                width: double.infinity,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              opt.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTypography.sans(
-                                fontSize: 10,
-                                color: AppColors.textPrimary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+    final selected = await showSingleImagePicker(
+      context,
+      title: 'Add a reference photo',
+      galleryOptions: [
+        ...LocalImageGallery.productImages,
+        ...LocalImageGallery.patternImages,
+      ],
     );
 
     if (selected != null && mounted) {
-      setState(() => _referenceImagePath = selected);
+      _viewModel.setReferenceImagePath(selected);
     }
   }
 
@@ -193,51 +112,29 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
     FocusScope.of(context).unfocus();
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    setState(() => _isSubmitting = true);
-    try {
-      await _service.submitCustomOrderRequest(
-        customerId: _resolvedUid,
-        customerName: widget.customerName ??
-            AuthService.displayNameOrEmail(AuthService.instance.currentUser),
-        vendorId: widget.targetVendorId ?? '',
-        makerName: widget.targetMakerName ?? 'Any Available Maker',
-        title: _titleController.text.trim(),
-        description: _descController.text.trim(),
-        category: _selectedCategory,
-        colorHex: _swatchHex[_selectedColorIndex],
-        colorName: _swatchNames[_selectedColorIndex],
-        size: _selectedSize,
-        estimatedBudget: _budgetController.text.trim(),
-        requestedDeadline: _dateController.text.trim(),
-        referenceImagePath: _referenceImagePath ?? '',
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Custom order request sent to makers!'),
-          backgroundColor: AppColors.primary,
-        ),
-      );
-      widget.onRequestSent();
-    } on EngagementException catch (e) {
-      if (!mounted) return;
-      setState(() => _isSubmitting = false);
+    final err = await _viewModel.submitRequest(
+      title: _titleController.text.trim(),
+      description: _descController.text.trim(),
+      estimatedBudget: _budgetController.text.trim(),
+      requestedDeadline: _dateController.text.trim(),
+    );
+    if (!mounted) return;
+    if (err != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(e.message),
+          content: Text(err),
           backgroundColor: const Color(0xFFD32F2F),
         ),
       );
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _isSubmitting = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Unable to submit custom request right now.'),
-          backgroundColor: Color(0xFFD32F2F),
-        ),
-      );
+      return;
     }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Custom order request sent to makers!'),
+        backgroundColor: AppColors.primary,
+      ),
+    );
+    widget.onRequestSent();
   }
 
   @override
@@ -245,22 +142,27 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Header
-                Row(
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final isSubmitting = _viewModel.isSubmitting;
+            return SingleChildScrollView(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    IconButton(
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      icon: const Icon(Icons.arrow_back_ios_new, size: 18),
-                      onPressed: _isSubmitting ? null : widget.onBack,
-                    ),
+                    // Header
+                    Row(
+                      children: [
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          icon: const Icon(Icons.arrow_back_ios_new, size: 18),
+                          onPressed: isSubmitting ? null : widget.onBack,
+                        ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -301,7 +203,7 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _titleController,
-                  enabled: !_isSubmitting,
+                  enabled: !isSubmitting,
                   decoration: InputDecoration(
                     hintText: 'e.g. Cream Bunny with Pink Scarf',
                     border: OutlineInputBorder(
@@ -322,7 +224,7 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                 const SizedBox(height: 8),
                 TextFormField(
                   controller: _descController,
-                  enabled: !_isSubmitting,
+                  enabled: !isSubmitting,
                   maxLines: 3,
                   validator: (val) => (val == null || val.trim().length < 8)
                       ? 'Please describe your custom piece (min 8 chars)'
@@ -348,20 +250,18 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
-                    children: _categories.map((cat) {
-                      final isSelected = _selectedCategory == cat;
+                    children: _viewModel.categories.map((cat) {
+                      final isSelected = _viewModel.selectedCategory == cat;
                       return Padding(
                         padding: const EdgeInsets.only(right: 8.0),
                         child: ChoiceChip(
                           label: Text(cat),
                           selected: isSelected,
-                          onSelected: _isSubmitting
+                          onSelected: isSubmitting
                               ? null
                               : (selected) {
                                   if (selected) {
-                                    setState(() {
-                                      _selectedCategory = cat;
-                                    });
+                                    _viewModel.selectCategory(cat);
                                   }
                                 },
                           labelStyle: AppTypography.sans(
@@ -411,15 +311,11 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                           const SizedBox(height: 8),
                           Row(
                             children: List.generate(_swatchColors.length, (index) {
-                              final isSelected = _selectedColorIndex == index;
+                              final isSelected = _viewModel.selectedColorIndex == index;
                               return GestureDetector(
-                                onTap: _isSubmitting
+                                onTap: isSubmitting
                                     ? null
-                                    : () {
-                                        setState(() {
-                                          _selectedColorIndex = index;
-                                        });
-                                      },
+                                    : () => _viewModel.selectColor(index),
                                 child: Container(
                                   margin: const EdgeInsets.only(right: 8),
                                   padding: const EdgeInsets.all(2),
@@ -461,16 +357,12 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                           ),
                           const SizedBox(height: 8),
                           Row(
-                            children: _sizes.map((sz) {
-                              final isSelected = _selectedSize == sz;
+                            children: CustomOrderViewModel.sizes.map((sz) {
+                              final isSelected = _viewModel.selectedSize == sz;
                               return GestureDetector(
-                                onTap: _isSubmitting
+                                onTap: isSubmitting
                                     ? null
-                                    : () {
-                                        setState(() {
-                                          _selectedSize = sz;
-                                        });
-                                      },
+                                    : () => _viewModel.selectSize(sz),
                                 child: Container(
                                   margin: const EdgeInsets.only(right: 8),
                                   padding: const EdgeInsets.symmetric(
@@ -528,7 +420,7 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                           const SizedBox(height: 6),
                           TextFormField(
                             controller: _budgetController,
-                            enabled: !_isSubmitting,
+                            enabled: !isSubmitting,
                             validator: (val) =>
                                 (val == null || val.trim().isEmpty)
                                     ? 'Enter budget'
@@ -560,7 +452,7 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                           TextFormField(
                             controller: _dateController,
                             readOnly: true,
-                            onTap: _isSubmitting ? null : _pickDeadline,
+                            onTap: isSubmitting ? null : _pickDeadline,
                             decoration: const InputDecoration(
                               contentPadding: EdgeInsets.symmetric(
                                 horizontal: 12,
@@ -580,7 +472,7 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                 const SizedBox(height: 20),
 
                 GestureDetector(
-                  onTap: _isSubmitting ? null : _pickReferencePhoto,
+                  onTap: isSubmitting ? null : _pickReferencePhoto,
                   child: Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(
@@ -592,11 +484,11 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(color: AppColors.border),
                     ),
-                    child: _referenceImagePath != null
+                    child: _viewModel.referenceImagePath != null
                         ? Row(
                             children: [
                               CrochetImage(
-                                imagePath: _referenceImagePath!,
+                                imagePath: _viewModel.referenceImagePath!,
                                 width: 44,
                                 height: 44,
                                 borderRadius: BorderRadius.circular(10),
@@ -604,7 +496,7 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Text(
-                                  'Reference style selected (tap to change)',
+                                  'Reference photo added (tap to change)',
                                   style: AppTypography.sans(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
@@ -615,7 +507,7 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                               IconButton(
                                 icon: const Icon(Icons.close, size: 16),
                                 onPressed: () =>
-                                    setState(() => _referenceImagePath = null),
+                                    _viewModel.setReferenceImagePath(null),
                               ),
                             ],
                           )
@@ -628,12 +520,14 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                                 color: AppColors.textSecondary,
                               ),
                               const SizedBox(width: 8),
-                              Text(
-                                'Choose reference style (optional)',
-                                style: AppTypography.sans(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                  color: AppColors.textSecondary,
+                              Flexible(
+                                child: Text(
+                                  'Upload or choose a reference photo (optional)',
+                                  style: AppTypography.sans(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: AppColors.textSecondary,
+                                  ),
                                 ),
                               ),
                             ],
@@ -646,8 +540,8 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                   width: double.infinity,
                   height: 52,
                   child: ElevatedButton(
-                    onPressed: _isSubmitting ? null : _submit,
-                    child: _isSubmitting
+                    onPressed: isSubmitting ? null : _submit,
+                    child: isSubmitting
                         ? const SizedBox(
                             width: 22,
                             height: 22,
@@ -661,9 +555,11 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-              ],
-            ),
-          ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
       ),
     );

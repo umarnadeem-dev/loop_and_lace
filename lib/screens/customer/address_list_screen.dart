@@ -4,6 +4,7 @@ import '../../models/user_address.dart';
 import '../../services/address_service.dart';
 import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_account_viewmodels.dart';
 
 class AddressListScreen extends StatefulWidget {
   final VoidCallback onBack;
@@ -29,10 +30,7 @@ class AddressListScreen extends StatefulWidget {
 
 class _AddressListScreenState extends State<AddressListScreen> {
   final TextEditingController _searchController = TextEditingController();
-  String _searchQuery = '';
-  String _selectedTypeFilter = 'All';
-  bool _isMutating = false;
-  late Stream<List<UserAddress>> _addressesStream;
+  late final AddressListViewModel _viewModel;
 
   static const List<String> _cities = [
     'Lahore',
@@ -63,7 +61,10 @@ class _AddressListScreenState extends State<AddressListScreen> {
   @override
   void initState() {
     super.initState();
-    _addressesStream = _addressService.watchAddresses(_resolvedUid);
+    _viewModel = AddressListViewModel(
+      uid: _resolvedUid,
+      addressService: _addressService,
+    );
   }
 
   @override
@@ -71,33 +72,15 @@ class _AddressListScreenState extends State<AddressListScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.uid != widget.uid ||
         oldWidget.addressService != widget.addressService) {
-      _addressesStream = _addressService.watchAddresses(_resolvedUid);
+      _viewModel.updateUid(_resolvedUid);
     }
   }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _viewModel.dispose();
     super.dispose();
-  }
-
-  List<UserAddress> _applyFilters(List<UserAddress> addresses) {
-    final query = _searchQuery.trim().toLowerCase();
-    return addresses.where((addr) {
-      if (_selectedTypeFilter != 'All' &&
-          addr.addressType != _selectedTypeFilter) {
-        return false;
-      }
-      if (query.isEmpty) return true;
-      return addr.recipientName.toLowerCase().contains(query) ||
-          addr.streetAddress.toLowerCase().contains(query) ||
-          addr.area.toLowerCase().contains(query) ||
-          addr.city.toLowerCase().contains(query) ||
-          addr.postalCode.toLowerCase().contains(query) ||
-          addr.floorNumber.toLowerCase().contains(query) ||
-          addr.phone.toLowerCase().contains(query) ||
-          addr.addressType.toLowerCase().contains(query);
-    }).toList();
   }
 
   void _showSnackBar(String message, {bool isError = false}) {
@@ -196,36 +179,22 @@ class _AddressListScreenState extends State<AddressListScreen> {
 
     if (confirmed != true || !mounted) return;
 
-    setState(() => _isMutating = true);
-    try {
-      await _addressService.deleteAddress(
-        uid: _resolvedUid,
-        addressId: addr.id,
-      );
+    final err = await _viewModel.deleteAddress(addr.id);
+    if (!mounted) return;
+    if (err != null) {
+      _showSnackBar(err, isError: true);
+    } else {
       _showSnackBar('Address deleted successfully!');
-    } on AddressException catch (e) {
-      _showSnackBar(e.message, isError: true);
-    } finally {
-      if (mounted) {
-        setState(() => _isMutating = false);
-      }
     }
   }
 
   Future<void> _setAsDefault(UserAddress addr) async {
-    setState(() => _isMutating = true);
-    try {
-      await _addressService.setDefaultAddress(
-        uid: _resolvedUid,
-        addressId: addr.id,
-      );
+    final err = await _viewModel.setDefaultAddress(addr);
+    if (!mounted) return;
+    if (err != null) {
+      _showSnackBar(err, isError: true);
+    } else {
       _showSnackBar('Default delivery address updated!');
-    } on AddressException catch (e) {
-      _showSnackBar(e.message, isError: true);
-    } finally {
-      if (mounted) {
-        setState(() => _isMutating = false);
-      }
     }
   }
 
@@ -255,195 +224,196 @@ class _AddressListScreenState extends State<AddressListScreen> {
         centerTitle: false,
       ),
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          child: Column(
-            children: [
-              // Search field
-              TextField(
-                controller: _searchController,
-                onChanged: (value) => setState(() => _searchQuery = value),
-                style: AppTypography.sans(
-                  fontSize: 13,
-                  color: AppColors.textPrimary,
-                ),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: 'Search by name, street, area, city...',
-                  hintStyle: AppTypography.sans(
-                    fontSize: 12,
-                    color: AppColors.textMuted,
-                  ),
-                  prefixIcon: const Icon(
-                    Icons.search,
-                    size: 18,
-                    color: AppColors.textMuted,
-                  ),
-                  suffixIcon: _searchQuery.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(
-                            Icons.clear,
-                            size: 16,
-                            color: AppColors.textMuted,
-                          ),
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() => _searchQuery = '');
-                          },
-                        )
-                      : null,
-                  filled: true,
-                  fillColor: AppColors.surface,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 11,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.borderLight),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.borderLight),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-
-              // Address-type filter chips
-              SizedBox(
-                height: 36,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _filterOptions.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    final type = _filterOptions[index];
-                    final isSelected = _selectedTypeFilter == type;
-                    return ChoiceChip(
-                      label: Text(type),
-                      selected: isSelected,
-                      onSelected: (_) {
-                        setState(() => _selectedTypeFilter = type);
-                      },
-                      backgroundColor: AppColors.surface,
-                      selectedColor: AppColors.primary,
-                      side: BorderSide(
-                        color: isSelected
-                            ? AppColors.primary
-                            : AppColors.borderLight,
-                      ),
-                      labelStyle: AppTypography.sans(
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final filtered = _viewModel.filteredAddresses;
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              child: Column(
+                children: [
+                  // Search field
+                  TextField(
+                    controller: _searchController,
+                    onChanged: _viewModel.setSearchQuery,
+                    style: AppTypography.sans(
+                      fontSize: 13,
+                      color: AppColors.textPrimary,
+                    ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Search by name, street, area, city...',
+                      hintStyle: AppTypography.sans(
                         fontSize: 12,
-                        fontWeight:
-                            isSelected ? FontWeight.bold : FontWeight.w500,
-                        color:
-                            isSelected ? Colors.white : AppColors.textPrimary,
+                        color: AppColors.textMuted,
                       ),
-                      showCheckmark: false,
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              if (_isMutating) ...[
-                const LinearProgressIndicator(
-                  color: AppColors.primary,
-                  backgroundColor: AppColors.blush,
-                ),
-                const SizedBox(height: 10),
-              ],
-
-              Expanded(
-                child: StreamBuilder<List<UserAddress>>(
-                  stream: _addressesStream,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting &&
-                        !snapshot.hasData) {
-                      return const Center(
-                        child: CircularProgressIndicator(
-                          color: AppColors.primary,
-                        ),
-                      );
-                    }
-
-                    if (snapshot.hasError) {
-                      return Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(
-                            'Unable to load saved addresses right now. Please try again.',
-                            textAlign: TextAlign.center,
-                            style: AppTypography.sans(
-                              fontSize: 13,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ),
-                      );
-                    }
-
-                    final allAddresses = snapshot.data ?? const [];
-                    final filtered = _applyFilters(allAddresses);
-
-                    if (allAddresses.isEmpty) {
-                      return Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.location_off_outlined,
-                                size: 44,
+                      prefixIcon: const Icon(
+                        Icons.search,
+                        size: 18,
+                        color: AppColors.textMuted,
+                      ),
+                      suffixIcon: _viewModel.searchQuery.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(
+                                Icons.clear,
+                                size: 16,
                                 color: AppColors.textMuted,
                               ),
-                              const SizedBox(height: 12),
-                              Text(
-                                'No saved addresses yet',
-                                style: AppTypography.serif(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                'Add a delivery address to speed up your handmade orders.',
+                              onPressed: () {
+                                _searchController.clear();
+                                _viewModel.setSearchQuery('');
+                              },
+                            )
+                          : null,
+                      filled: true,
+                      fillColor: AppColors.surface,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide:
+                            const BorderSide(color: AppColors.borderLight),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide:
+                            const BorderSide(color: AppColors.borderLight),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Address-type filter chips
+                  SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: _filterOptions.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (context, index) {
+                        final type = _filterOptions[index];
+                        final isSelected =
+                            _viewModel.selectedTypeFilter == type;
+                        return ChoiceChip(
+                          label: Text(type),
+                          selected: isSelected,
+                          onSelected: (_) => _viewModel.selectTypeFilter(type),
+                          backgroundColor: AppColors.surface,
+                          selectedColor: AppColors.primary,
+                          side: BorderSide(
+                            color: isSelected
+                                ? AppColors.primary
+                                : AppColors.borderLight,
+                          ),
+                          labelStyle: AppTypography.sans(
+                            fontSize: 12,
+                            fontWeight:
+                                isSelected ? FontWeight.bold : FontWeight.w500,
+                            color: isSelected
+                                ? Colors.white
+                                : AppColors.textPrimary,
+                          ),
+                          showCheckmark: false,
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  if (_viewModel.isMutating) ...[
+                    const LinearProgressIndicator(
+                      color: AppColors.primary,
+                      backgroundColor: AppColors.blush,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+
+                  Expanded(
+                    child: Builder(
+                      builder: (context) {
+                        if (_viewModel.isLoading) {
+                          return const Center(
+                            child: CircularProgressIndicator(
+                              color: AppColors.primary,
+                            ),
+                          );
+                        }
+
+                        if (_viewModel.hasError) {
+                          return Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(
+                                'Unable to load saved addresses right now. Please try again.',
                                 textAlign: TextAlign.center,
                                 style: AppTypography.sans(
-                                  fontSize: 12,
+                                  fontSize: 13,
                                   color: AppColors.textSecondary,
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
-                      );
-                    }
-
-                    if (filtered.isEmpty) {
-                      return Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(
-                            'No addresses match your search or filter.',
-                            textAlign: TextAlign.center,
-                            style: AppTypography.sans(
-                              fontSize: 13,
-                              color: AppColors.textSecondary,
                             ),
-                          ),
-                        ),
-                      );
-                    }
+                          );
+                        }
 
-                    return ListView.builder(
-                      itemCount: filtered.length,
-                      itemBuilder: (context, index) {
-                        final addr = filtered[index];
-                        return Container(
+                        if (_viewModel.addresses.isEmpty) {
+                          return Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.location_off_outlined,
+                                    size: 44,
+                                    color: AppColors.textMuted,
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    'No saved addresses yet',
+                                    style: AppTypography.serif(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    'Add a delivery address to speed up your handmade orders.',
+                                    textAlign: TextAlign.center,
+                                    style: AppTypography.sans(
+                                      fontSize: 12,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }
+
+                        if (filtered.isEmpty) {
+                          return Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(
+                                'No addresses match your search or filter.',
+                                textAlign: TextAlign.center,
+                                style: AppTypography.sans(
+                                  fontSize: 13,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+
+                        return ListView.builder(
+                          itemCount: filtered.length,
+                          itemBuilder: (context, index) {
+                            final addr = filtered[index];
+                            return Container(
                           margin: const EdgeInsets.only(bottom: 12),
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
@@ -517,7 +487,7 @@ class _AddressListScreenState extends State<AddressListScreen> {
                                   ),
                                   if (!addr.isDefault)
                                     TextButton(
-                                      onPressed: _isMutating
+                                      onPressed: _viewModel.isMutating
                                           ? null
                                           : () => _setAsDefault(addr),
                                       style: TextButton.styleFrom(
@@ -576,7 +546,7 @@ class _AddressListScreenState extends State<AddressListScreen> {
                                 mainAxisAlignment: MainAxisAlignment.end,
                                 children: [
                                   TextButton.icon(
-                                    onPressed: _isMutating
+                                    onPressed: _viewModel.isMutating
                                         ? null
                                         : () => _showAddEditAddressSheet(
                                               existingAddress: addr,
@@ -606,7 +576,7 @@ class _AddressListScreenState extends State<AddressListScreen> {
                                   ),
                                   const SizedBox(width: 8),
                                   TextButton.icon(
-                                    onPressed: _isMutating
+                                    onPressed: _viewModel.isMutating
                                         ? null
                                         : () => _confirmAndDelete(addr),
                                     icon: const Icon(
@@ -648,8 +618,9 @@ class _AddressListScreenState extends State<AddressListScreen> {
                 width: double.infinity,
                 height: 50,
                 child: ElevatedButton.icon(
-                  onPressed:
-                      _isMutating ? null : () => _showAddEditAddressSheet(),
+                  onPressed: _viewModel.isMutating
+                      ? null
+                      : () => _showAddEditAddressSheet(),
                   icon: const Icon(Icons.add_location_alt_outlined, size: 18),
                   label: const Text('Add New Address'),
                   style: ElevatedButton.styleFrom(
@@ -663,6 +634,8 @@ class _AddressListScreenState extends State<AddressListScreen> {
               const SizedBox(height: 12),
             ],
           ),
+            );
+          },
         ),
       ),
     );

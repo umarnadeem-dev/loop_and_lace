@@ -378,6 +378,15 @@ class InMemoryEngagementStore implements EngagementStore {
   }
 
   @override
+  Stream<List<EngagementRecord>> watchSupportTickets(String uid) {
+    return Stream.value([
+      for (var i = 0; i < supportTickets.length; i++)
+        if (supportTickets[i]['uid'] == uid)
+          EngagementRecord(id: 'ticket-$i', data: supportTickets[i]),
+    ]);
+  }
+
+  @override
   Future<Map<String, dynamic>?> getVendorById(String vendorId) async {
     return vendors[vendorId];
   }
@@ -547,6 +556,77 @@ class InMemoryAdminStore implements AdminStore {
   @override
   Future<void> createNotification(String uid, Map<String, dynamic> data) async {
     notifications.add({'uid': uid, ...data});
+  }
+
+  final Map<String, Map<String, Map<String, dynamic>>> others = {};
+  final _otherChanges = StreamController<String>.broadcast();
+
+  Map<String, Map<String, dynamic>> _collection(String name) => switch (name) {
+        'vendors' => vendors,
+        'users' => users,
+        'products' => products,
+        'orders' => orders,
+        'categories' => categories,
+        _ => others.putIfAbsent(name, () => {}),
+      };
+
+  void _changed(String name) => switch (name) {
+        'vendors' => _vendorChanges.add(null),
+        'users' => _userChanges.add(null),
+        'products' => _productChanges.add(null),
+        'orders' => _orderChanges.add(null),
+        'categories' => _categoryChanges.add(null),
+        _ => _otherChanges.add(name),
+      };
+
+  @override
+  Stream<List<AdminDocRecord>> watchCollection(String collection) {
+    List<AdminDocRecord> snapshot() => _collection(collection)
+        .entries
+        .map((e) => AdminDocRecord(id: e.key, data: Map.from(e.value)))
+        .toList();
+
+    return Stream<List<AdminDocRecord>>.multi((c) {
+      c.add(snapshot());
+      final sub = _otherChanges.stream
+          .where((name) => name == collection)
+          .listen((_) => c.add(snapshot()));
+      c.onCancel = sub.cancel;
+    });
+  }
+
+  @override
+  Future<Map<String, dynamic>?> getDoc(String collection, String id) async {
+    final doc = _collection(collection)[id];
+    return doc == null ? null : Map.from(doc);
+  }
+
+  @override
+  Future<void> updateDoc(
+    String collection,
+    String id,
+    Map<String, dynamic> data,
+  ) async {
+    _collection(collection)[id]!.addAll(data);
+    _changed(collection);
+  }
+
+  @override
+  Future<void> deleteDoc(String collection, String id) async {
+    _collection(collection).remove(id);
+    _changed(collection);
+  }
+
+  @override
+  Future<void> updateProductsWhere(
+    String field,
+    String value,
+    Map<String, dynamic> data,
+  ) async {
+    for (final product in products.values) {
+      if (product[field] == value) product.addAll(data);
+    }
+    _productChanges.add(null);
   }
 }
 

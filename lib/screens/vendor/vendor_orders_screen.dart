@@ -5,6 +5,7 @@ import '../../models/marketplace_models.dart';
 import '../../services/auth_service.dart';
 import '../../services/order_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/vendor_viewmodels.dart';
 
 class VendorOrdersScreen extends StatefulWidget {
   final String? vendorId;
@@ -29,10 +30,8 @@ class VendorOrdersScreen extends StatefulWidget {
 }
 
 class _VendorOrdersScreenState extends State<VendorOrdersScreen> {
-  late Stream<List<OrderRecord>> _ordersStream;
-  bool _isUpdating = false;
+  late final VendorOrdersViewModel _viewModel;
 
-  OrderService get _service => widget.orderService ?? OrderService.instance;
   String get _resolvedVendorId => widget.vendorId?.trim().isNotEmpty == true
       ? widget.vendorId!.trim()
       : (AuthService.instance.currentUser?.uid ?? '');
@@ -40,49 +39,40 @@ class _VendorOrdersScreenState extends State<VendorOrdersScreen> {
   @override
   void initState() {
     super.initState();
-    _ordersStream = _service.watchVendorOrders(
-      _resolvedVendorId,
+    _viewModel = VendorOrdersViewModel(
+      vendorId: _resolvedVendorId,
       studioName: widget.studioName,
+      orderService: widget.orderService,
     );
   }
 
   @override
   void didUpdateWidget(covariant VendorOrdersScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.vendorId != widget.vendorId ||
-        oldWidget.studioName != widget.studioName ||
-        oldWidget.orderService != widget.orderService) {
-      _ordersStream = _service.watchVendorOrders(
-        _resolvedVendorId,
-        studioName: widget.studioName,
-      );
-    }
+    _viewModel.updateScope(
+      vendorId: _resolvedVendorId,
+      studioName: widget.studioName,
+    );
+  }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
   Future<void> _updateStatus(OrderRecord order, OrderStatus status) async {
-    setState(() => _isUpdating = true);
-    try {
-      await _service.updateOrderStatus(order: order, newStatus: status);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Order ${order.orderNumber} updated to ${status.name}.',
-          ),
-          backgroundColor: AppColors.sage,
+    final error = await _viewModel.updateOrderStatus(order, status);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          error ?? 'Order ${order.orderNumber} updated to ${status.name}.',
         ),
-      );
-    } on OrderException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: const Color(0xFFD32F2F),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _isUpdating = false);
-    }
+        backgroundColor:
+            error == null ? AppColors.sage : const Color(0xFFD32F2F),
+      ),
+    );
   }
 
   void _openOrder(OrderRecord order) {
@@ -98,21 +88,14 @@ class _VendorOrdersScreenState extends State<VendorOrdersScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: StreamBuilder<List<OrderRecord>>(
-          stream: _ordersStream,
-          builder: (context, snapshot) {
-            final orders = snapshot.data ?? const <OrderRecord>[];
-            final pendingCount =
-                orders.where((o) => o.status == OrderStatus.pending).length;
-            final makingCount =
-                orders.where((o) => o.status == OrderStatus.making).length;
-            final shippedCount = orders
-                .where(
-                  (o) =>
-                      o.status == OrderStatus.shipped ||
-                      o.status == OrderStatus.delivered,
-                )
-                .length;
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final orders = _viewModel.orders;
+            final pendingCount = _viewModel.pendingCount;
+            final makingCount = _viewModel.makingCount;
+            final shippedCount = _viewModel.shippedCount;
+            final isUpdating = _viewModel.isUpdating;
 
             return SingleChildScrollView(
               padding:
@@ -203,15 +186,14 @@ class _VendorOrdersScreenState extends State<VendorOrdersScreen> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  if (_isUpdating) ...[
+                  if (isUpdating) ...[
                     const LinearProgressIndicator(
                       color: AppColors.primary,
                       backgroundColor: AppColors.blush,
                     ),
                     const SizedBox(height: 10),
                   ],
-                  if (snapshot.connectionState == ConnectionState.waiting &&
-                      !snapshot.hasData)
+                  if (_viewModel.isLoading)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 48),
                       child: Center(
@@ -220,7 +202,7 @@ class _VendorOrdersScreenState extends State<VendorOrdersScreen> {
                         ),
                       ),
                     )
-                  else if (snapshot.hasError)
+                  else if (_viewModel.hasError)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 40),
                       child: Center(
@@ -287,7 +269,7 @@ class _VendorOrdersScreenState extends State<VendorOrdersScreen> {
                       if (order.status == OrderStatus.pending) {
                         actions = [
                           OutlinedButton(
-                            onPressed: _isUpdating
+                            onPressed: isUpdating
                                 ? null
                                 : () =>
                                     _updateStatus(order, OrderStatus.cancelled),
@@ -306,7 +288,7 @@ class _VendorOrdersScreenState extends State<VendorOrdersScreen> {
                           ),
                           const SizedBox(width: 8),
                           ElevatedButton(
-                            onPressed: _isUpdating
+                            onPressed: isUpdating
                                 ? null
                                 : () =>
                                     _updateStatus(order, OrderStatus.making),
@@ -329,7 +311,7 @@ class _VendorOrdersScreenState extends State<VendorOrdersScreen> {
                       } else if (order.status == OrderStatus.making) {
                         actions = [
                           ElevatedButton(
-                            onPressed: _isUpdating
+                            onPressed: isUpdating
                                 ? null
                                 : () =>
                                     _updateStatus(order, OrderStatus.shipped),
@@ -369,7 +351,7 @@ class _VendorOrdersScreenState extends State<VendorOrdersScreen> {
                           ),
                           const SizedBox(width: 8),
                           ElevatedButton(
-                            onPressed: _isUpdating
+                            onPressed: isUpdating
                                 ? null
                                 : () =>
                                     _updateStatus(order, OrderStatus.delivered),
@@ -421,7 +403,7 @@ class _VendorOrdersScreenState extends State<VendorOrdersScreen> {
                             itemTitle: firstItem,
                             details:
                                 '${order.orderNumber} • ${order.recipientName}, ${order.city}',
-                            price: order.totalAmount,
+                            price: _viewModel.amountFor(order),
                             status: order.statusLabel,
                             statusBg: statusBg,
                             statusColor: statusColor,

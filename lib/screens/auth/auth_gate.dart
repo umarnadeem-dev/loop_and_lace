@@ -6,6 +6,7 @@ import '../../services/auth_service.dart';
 import '../../services/user_profile_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/screen_catalog.dart';
+import '../../viewmodels/shell_viewmodels.dart';
 import 'login_screen.dart';
 import 'signup_screen.dart';
 import 'welcome_screen.dart';
@@ -36,97 +37,172 @@ class AuthGate extends StatefulWidget {
 }
 
 class _AuthGateState extends State<AuthGate> {
-  bool _showLoginAfterLogout = false;
+  late final AuthGateViewModel _viewModel;
 
-  AuthService get _authService => widget.authService ?? AuthService.instance;
-  UserProfileService get _userProfileService =>
-      widget.userProfileService ?? UserProfileService.instance;
+  @override
+  void initState() {
+    super.initState();
+    _viewModel = AuthGateViewModel(
+      authService: widget.authService,
+      userProfileService: widget.userProfileService,
+    );
+  }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
+  }
 
   void _handleAuthenticated(BuildContext context, AppRole _) {
     if (!mounted) return;
-    setState(() {
-      _showLoginAfterLogout = false;
-    });
+    _viewModel.markAuthenticated();
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   void _handleSignedOut() {
     if (!mounted) return;
-    setState(() {
-      _showLoginAfterLogout = true;
-    });
+    _viewModel.showLoginScreen();
   }
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<User?>(
-      stream: _authService.userChanges,
-      builder: (context, authSnapshot) {
-        if (authSnapshot.connectionState == ConnectionState.waiting) {
-          return const _AuthLoadingScreen();
-        }
+    return ListenableBuilder(
+      listenable: _viewModel,
+      builder: (context, _) {
+        return StreamBuilder<User?>(
+          stream: _viewModel.userChanges,
+          builder: (context, authSnapshot) {
+            if (authSnapshot.connectionState == ConnectionState.waiting) {
+              return const _AuthLoadingScreen();
+            }
 
-        final user = authSnapshot.data;
-        if (user != null) {
-          return StreamBuilder<UserProfile>(
-            stream: _userProfileService.watchUserProfile(user),
-            builder: (context, profileSnapshot) {
-              if (profileSnapshot.connectionState == ConnectionState.waiting &&
-                  !profileSnapshot.hasData) {
-                return const _AuthLoadingScreen();
-              }
+            final user = authSnapshot.data;
+            if (user != null) {
+              return StreamBuilder<UserProfile>(
+                stream: _viewModel.watchUserProfile(user),
+                builder: (context, profileSnapshot) {
+                  if (profileSnapshot.connectionState ==
+                          ConnectionState.waiting &&
+                      !profileSnapshot.hasData) {
+                    return const _AuthLoadingScreen();
+                  }
 
-              final profile = profileSnapshot.data ??
-                  UserProfile(
-                    uid: user.uid,
-                    name: user.displayName?.trim() ?? '',
-                    email: user.email?.trim() ?? '',
-                    photoUrl: user.photoURL,
-                    role: AppRole.customer,
+                  final profile = profileSnapshot.data ??
+                      UserProfile(
+                        uid: user.uid,
+                        name: user.displayName?.trim() ?? '',
+                        email: user.email?.trim() ?? '',
+                        photoUrl: user.photoURL,
+                        role: AppRole.customer,
+                      );
+
+                  if (profile.isBlocked) {
+                    return _BlockedAccountScreen(
+                      onSignOut: () async {
+                        try {
+                          await _viewModel.authService.signOut();
+                          _handleSignedOut();
+                        } on AuthException catch (e) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(e.message)),
+                          );
+                        }
+                      },
+                    );
+                  }
+
+                  return widget.authenticatedBuilder(
+                    context,
+                    user,
+                    profile,
+                    _handleSignedOut,
                   );
-
-              return widget.authenticatedBuilder(
-                context,
-                user,
-                profile,
-                _handleSignedOut,
+                },
               );
-            },
-          );
-        }
+            }
 
-        if (_showLoginAfterLogout) {
-          return LoginScreen(
-            authService: _authService,
-            userProfileService: _userProfileService,
-            onLoginSuccess: () =>
-                _handleAuthenticated(context, AppRole.customer),
-            onSwitchToSignUp: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (ctx) => SignUpScreen(
-                    authService: _authService,
-                    userProfileService: _userProfileService,
-                    onSignUpSuccess: (role) => _handleAuthenticated(ctx, role),
-                    onSwitchToLogin: () => Navigator.pop(ctx),
-                    onBack: () => Navigator.pop(ctx),
-                  ),
-                ),
+            if (_viewModel.showLoginAfterLogout) {
+              return LoginScreen(
+                authService: _viewModel.authService,
+                userProfileService: _viewModel.userProfileService,
+                onLoginSuccess: () =>
+                    _handleAuthenticated(context, AppRole.customer),
+                onSwitchToSignUp: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (ctx) => SignUpScreen(
+                        authService: _viewModel.authService,
+                        userProfileService: _viewModel.userProfileService,
+                        onSignUpSuccess: (role) =>
+                            _handleAuthenticated(ctx, role),
+                        onSwitchToLogin: () => Navigator.pop(ctx),
+                        onBack: () => Navigator.pop(ctx),
+                      ),
+                    ),
+                  );
+                },
+                onBack: _viewModel.showWelcomeScreen,
               );
-            },
-            onBack: () {
-              setState(() => _showLoginAfterLogout = false);
-            },
-          );
-        }
+            }
 
-        return AuthFlowWrapper(
-          authService: _authService,
-          userProfileService: _userProfileService,
-          onAuthenticated: (role) => _handleAuthenticated(context, role),
+            return AuthFlowWrapper(
+              authService: _viewModel.authService,
+              userProfileService: _viewModel.userProfileService,
+              onAuthenticated: (role) => _handleAuthenticated(context, role),
+            );
+          },
         );
       },
+    );
+  }
+}
+
+class _BlockedAccountScreen extends StatelessWidget {
+  final VoidCallback onSignOut;
+
+  const _BlockedAccountScreen({required this.onSignOut});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.block, size: 44, color: AppColors.primary),
+              const SizedBox(height: 14),
+              Text(
+                'Your account is blocked',
+                style: AppTypography.serif(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'An admin has blocked this account. Email care@loopandlace.pk if you think this is a mistake.',
+                textAlign: TextAlign.center,
+                style: AppTypography.sans(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 20),
+              ElevatedButton(
+                onPressed: onSignOut,
+                child: const Text('Sign out'),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

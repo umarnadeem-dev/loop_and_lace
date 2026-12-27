@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../models/app_models.dart';
 import '../../models/marketplace_models.dart';
-import '../../models/user_address.dart';
 import '../../services/address_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/order_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_commerce_viewmodels.dart';
 import '../../widgets/crochet_image.dart';
 import 'address_list_screen.dart';
 
@@ -47,51 +47,9 @@ class CheckoutScreen extends StatefulWidget {
 }
 
 class _CheckoutScreenState extends State<CheckoutScreen> {
-  String? _selectedAddressId;
-  UserAddress? _currentSelectedAddress;
-  late Stream<List<UserAddress>> _addressesStream;
-  late String _selectedPaymentMethod;
-  int _deliveryOptionIndex = 0; // 0: Standard (Rs 250), 1: Express (Rs 450)
-  bool _isPlacingOrder = false;
-  
+  late final CheckoutViewModel _viewModel;
   final TextEditingController _noteController = TextEditingController();
   final TextEditingController _promoController = TextEditingController();
-  
-  bool _promoApplied = false;
-  int _discount = 0;
-
-  final List<Map<String, dynamic>> _deliveryOptions = [
-    {
-      'title': 'Standard Courier Delivery',
-      'days': '3-5 business days',
-      'cost': 250,
-      'badge': 'Safe & Tracked',
-    },
-    {
-      'title': 'Express Maker Dispatch',
-      'days': '1-2 business days',
-      'cost': 450,
-      'badge': 'Priority',
-    },
-  ];
-
-  final List<Map<String, dynamic>> _paymentOptions = [
-    {
-      'title': 'Cash on Delivery',
-      'subtitle': 'Pay in cash when parcel arrives at your doorstep',
-      'icon': Icons.local_atm_outlined,
-    },
-    {
-      'title': 'JazzCash / EasyPaisa',
-      'subtitle': 'Instant mobile wallet payment to maker escrow',
-      'icon': Icons.account_balance_wallet_outlined,
-    },
-    {
-      'title': 'Credit / Debit Card',
-      'subtitle': 'Visa, Mastercard & UnionPay accepted',
-      'icon': Icons.credit_card_outlined,
-    },
-  ];
 
   AddressService get _addressService =>
       widget.addressService ?? AddressService.instance;
@@ -101,18 +59,33 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       ? widget.uid!.trim()
       : (AuthService.instance.currentUser?.uid ?? '');
 
+  IconData _paymentIcon(String title) {
+    switch (title) {
+      case 'JazzCash / EasyPaisa':
+        return Icons.account_balance_wallet_outlined;
+      case 'Credit / Debit Card':
+        return Icons.credit_card_outlined;
+      default:
+        return Icons.local_atm_outlined;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    final initialMethod = widget.initialPaymentMethod?.trim() ?? '';
-    _selectedPaymentMethod = _paymentOptions.any((o) => o['title'] == initialMethod)
-        ? initialMethod
-        : 'Cash on Delivery';
-    _addressesStream = _addressService.watchAddresses(_resolvedUid);
+    _viewModel = CheckoutViewModel(
+      uid: _resolvedUid,
+      cartItems: widget.cartItems,
+      customerName: widget.customerName ?? '',
+      customerEmail: widget.customerEmail ?? '',
+      initialPaymentMethod: widget.initialPaymentMethod,
+      addressService: _addressService,
+      orderService: _orderService,
+    );
   }
 
   Future<void> _placeOrder() async {
-    final address = _currentSelectedAddress;
+    final address = _viewModel.selectedAddress;
     if (address == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -128,48 +101,23 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
-    setState(() => _isPlacingOrder = true);
-    try {
-      final option = _deliveryOptions[_deliveryOptionIndex];
-      final order = await _orderService.placeOrder(
-        customerId: _resolvedUid,
-        customerName: widget.customerName?.trim().isNotEmpty == true
-            ? widget.customerName!.trim()
-            : address.recipientName,
-        customerEmail: widget.customerEmail ?? '',
-        address: address,
-        items: widget.cartItems,
-        deliveryFee: _deliveryFee,
-        discount: _discount,
-        promoCode: _promoApplied ? _promoController.text.trim().toUpperCase() : '',
-        shippingSpeed: option['title'] as String,
-        paymentMethod: _selectedPaymentMethod,
-        makerNote: _noteController.text.trim(),
-      );
-      if (!mounted) return;
-      if (widget.onOrderCreated != null) {
-        widget.onOrderCreated!(order);
-      } else {
-        widget.onOrderPlaced();
-      }
-    } on OrderException catch (e) {
-      if (!mounted) return;
-      setState(() => _isPlacingOrder = false);
+    final result = await _viewModel.placeOrder(
+      makerNote: _noteController.text.trim(),
+    );
+    if (!mounted) return;
+    if (result.error != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(e.message),
+          content: Text(result.error!),
           backgroundColor: const Color(0xFFD32F2F),
         ),
       );
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _isPlacingOrder = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Unable to place order right now. Please try again.'),
-          backgroundColor: Color(0xFFD32F2F),
-        ),
-      );
+      return;
+    }
+    if (result.order != null && widget.onOrderCreated != null) {
+      widget.onOrderCreated!(result.order!);
+    } else {
+      widget.onOrderPlaced();
     }
   }
 
@@ -178,21 +126,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.uid != widget.uid ||
         oldWidget.addressService != widget.addressService) {
-      _addressesStream = _addressService.watchAddresses(_resolvedUid);
+      _viewModel.updateUid(_resolvedUid);
     }
-  }
-
-  UserAddress? _resolveSelectedAddress(List<UserAddress> addresses) {
-    if (addresses.isEmpty) return null;
-    if (_selectedAddressId != null) {
-      for (final addr in addresses) {
-        if (addr.id == _selectedAddressId) return addr;
-      }
-    }
-    for (final addr in addresses) {
-      if (addr.isDefault) return addr;
-    }
-    return addresses.first;
   }
 
   void _openManageAddresses() {
@@ -215,27 +150,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   void dispose() {
     _noteController.dispose();
     _promoController.dispose();
+    _viewModel.dispose();
     super.dispose();
   }
 
-  int get _subtotal =>
-      widget.cartItems.fold(0, (sum, item) => sum + item.totalPrice);
-
-  int get _deliveryFee =>
-      widget.cartItems.isEmpty ? 0 : _deliveryOptions[_deliveryOptionIndex]['cost'] as int;
-
-  int get _grandTotal => (_subtotal + _deliveryFee - _discount).clamp(0, 9999999);
-
   void _applyPromo() {
-    final code = _promoController.text.trim().toUpperCase();
-    if (code == 'LOOP10' || code == 'CROCHET') {
-      setState(() {
-        _promoApplied = true;
-        _discount = (_subtotal * 0.10).round();
-      });
+    final applied = _viewModel.applyPromo(_promoController.text);
+    if (applied) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Promo code applied! You saved Rs $_discount'),
+          content: Text('Promo code applied! You saved Rs ${_viewModel.discount}'),
           backgroundColor: AppColors.sage,
         ),
       );
@@ -260,11 +184,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-            child: StreamBuilder<List<UserAddress>>(
-              stream: _addressService.watchAddresses(_resolvedUid),
-              builder: (context, snapshot) {
-                final addresses = snapshot.data ?? const [];
-                final active = _resolveSelectedAddress(addresses);
+            child: ListenableBuilder(
+              listenable: _viewModel,
+              builder: (context, _) {
+                final addresses = _viewModel.addresses;
+                final active = _viewModel.selectedAddress;
 
                 return SingleChildScrollView(
                   child: Column(
@@ -305,9 +229,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           final isCurrent = active?.id == addr.id;
                           return InkWell(
                             onTap: () {
-                              setState(() {
-                                _selectedAddressId = addr.id;
-                              });
+                              _viewModel.selectAddress(addr.id);
                               Navigator.pop(sheetContext);
                             },
                             borderRadius: BorderRadius.circular(16),
@@ -464,42 +386,41 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         centerTitle: false,
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Delivery Address Card (real-time Firestore sync)
-              _buildSectionHeader('Delivery Address', Icons.location_on_outlined),
-              const SizedBox(height: 10),
-              StreamBuilder<List<UserAddress>>(
-                stream: _addressesStream,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting &&
-                      !snapshot.hasData) {
-                    return Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: AppColors.borderLight),
-                      ),
-                      child: const Center(
-                        child: SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: AppColors.primary,
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Delivery Address Card (real-time Firestore sync)
+                  _buildSectionHeader('Delivery Address', Icons.location_on_outlined),
+                  const SizedBox(height: 10),
+                  Builder(
+                    builder: (context) {
+                      if (_viewModel.isLoadingAddresses) {
+                        return Container(
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: AppColors.borderLight),
                           ),
-                        ),
-                      ),
-                    );
-                  }
+                          child: const Center(
+                            child: SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AppColors.primary,
+                              ),
+                            ),
+                          ),
+                        );
+                      }
 
-                  final addresses = snapshot.data ?? const [];
-                  final selected = _resolveSelectedAddress(addresses);
-                  _currentSelectedAddress = selected;
+                      final selected = _viewModel.selectedAddress;
 
                   if (selected == null) {
                     return Container(
@@ -647,15 +568,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               // Delivery Speed / Shipping Options
               _buildSectionHeader('Shipping Speed', Icons.local_shipping_outlined),
               const SizedBox(height: 10),
-              ...List.generate(_deliveryOptions.length, (index) {
-                final opt = _deliveryOptions[index];
-                final isSelected = _deliveryOptionIndex == index;
+              ...List.generate(CheckoutViewModel.deliveryOptions.length, (index) {
+                final opt = CheckoutViewModel.deliveryOptions[index];
+                final isSelected = _viewModel.deliveryOptionIndex == index;
                 return GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      _deliveryOptionIndex = index;
-                    });
-                  },
+                  onTap: () => _viewModel.selectDeliveryOption(index),
                   child: Container(
                     margin: const EdgeInsets.only(bottom: 10),
                     padding: const EdgeInsets.all(14),
@@ -791,22 +708,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   border: Border.all(color: AppColors.borderLight),
                 ),
                 child: Column(
-                  children: _paymentOptions.map((opt) {
+                  children: CheckoutViewModel.paymentOptions.map((opt) {
                     final title = opt['title'] as String;
-                    final isSelected = _selectedPaymentMethod == title;
+                    final isSelected = _viewModel.selectedPaymentMethod == title;
                     return InkWell(
-                      onTap: () {
-                        setState(() {
-                          _selectedPaymentMethod = title;
-                        });
-                      },
+                      onTap: () => _viewModel.selectPaymentMethod(title),
                       borderRadius: BorderRadius.circular(18),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                         child: Row(
                           children: [
                             Icon(
-                              opt['icon'] as IconData,
+                              _paymentIcon(title),
                               size: 20,
                               color: isSelected ? AppColors.primary : AppColors.textSecondary,
                             ),
@@ -907,7 +820,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       ),
                     ),
                     child: Text(
-                      _promoApplied ? 'Applied' : 'Apply',
+                      _viewModel.promoApplied ? 'Applied' : 'Apply',
                       style: AppTypography.sans(fontSize: 12, fontWeight: FontWeight.bold),
                     ),
                   ),
@@ -927,15 +840,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   children: [
                     _buildSummaryRow(
                       'Subtotal',
-                      'Rs ${_subtotal.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}',
+                      'Rs ${_viewModel.subtotal.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}',
                     ),
                     const SizedBox(height: 8),
-                    _buildSummaryRow('Delivery fee', 'Rs $_deliveryFee'),
-                    if (_promoApplied) ...[
+                    _buildSummaryRow('Delivery fee', 'Rs ${_viewModel.deliveryFee}'),
+                    if (_viewModel.promoApplied) ...[
                       const SizedBox(height: 8),
                       _buildSummaryRow(
                         'Promo Discount',
-                        '-Rs $_discount',
+                        '-Rs ${_viewModel.discount}',
                         isNegative: true,
                       ),
                     ],
@@ -955,7 +868,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           ),
                         ),
                         Text(
-                          'Rs ${_grandTotal.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}',
+                          'Rs ${_viewModel.grandTotal.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}',
                           style: AppTypography.sans(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
@@ -974,14 +887,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 width: double.infinity,
                 height: 52,
                 child: ElevatedButton(
-                  onPressed: _isPlacingOrder ? null : _placeOrder,
+                  onPressed: _viewModel.isPlacingOrder ? null : _placeOrder,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(16),
                     ),
                   ),
-                  child: _isPlacingOrder
+                  child: _viewModel.isPlacingOrder
                       ? const SizedBox(
                           width: 22,
                           height: 22,
@@ -992,7 +905,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           ),
                         )
                       : Text(
-                          'Place Order • Rs ${_grandTotal.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}',
+                          'Place Order • Rs ${_viewModel.grandTotal.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}',
                           style: AppTypography.sans(
                             fontSize: 15,
                             fontWeight: FontWeight.bold,
@@ -1001,9 +914,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         ),
                 ),
               ),
-              const SizedBox(height: 20),
-            ],
-          ),
+                  const SizedBox(height: 20),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );

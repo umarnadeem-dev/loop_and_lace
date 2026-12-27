@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/app_theme.dart';
+import '../../widgets/profile_avatar.dart';
 
 class CustomerProfileScreen extends StatelessWidget {
   final String userName;
@@ -8,6 +9,8 @@ class CustomerProfileScreen extends StatelessWidget {
   final String? userEmail;
   final String? photoUrl;
   final String vendorActionLabel;
+  final String ordersLabel;
+  final VoidCallback? onStudioProfileTap;
   final VoidCallback onMyOrdersTap;
   final VoidCallback onSavedPatternsTap;
   final VoidCallback onWishlistTap;
@@ -26,6 +29,8 @@ class CustomerProfileScreen extends StatelessWidget {
     this.userEmail,
     this.photoUrl,
     this.vendorActionLabel = 'Become a vendor',
+    this.ordersLabel = 'My orders',
+    this.onStudioProfileTap,
     required this.onMyOrdersTap,
     required this.onSavedPatternsTap,
     required this.onWishlistTap,
@@ -53,43 +58,10 @@ class CustomerProfileScreen extends StatelessWidget {
                 onTap: onEditProfileTap,
                 child: Stack(
                   children: [
-                    Container(
-                      width: 82,
-                      height: 82,
-                      decoration: const BoxDecoration(
-                        color: AppColors.blush,
-                        shape: BoxShape.circle,
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: photoUrl != null && photoUrl!.isNotEmpty
-                          ? Image.network(
-                              photoUrl!,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => Center(
-                                child: Text(
-                                  userName.isNotEmpty
-                                      ? userName[0].toUpperCase()
-                                      : 'A',
-                                  style: AppTypography.serif(
-                                    fontSize: 34,
-                                    fontWeight: FontWeight.bold,
-                                    color: AppColors.primary,
-                                  ),
-                                ),
-                              ),
-                            )
-                          : Center(
-                              child: Text(
-                                userName.isNotEmpty
-                                    ? userName[0].toUpperCase()
-                                    : 'A',
-                                style: AppTypography.serif(
-                                  fontSize: 34,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppColors.primary,
-                                ),
-                              ),
-                            ),
+                    ProfileAvatar(
+                      name: userName,
+                      imagePath: photoUrl,
+                      size: 82,
                     ),
                     Positioned(
                       bottom: 0,
@@ -116,12 +88,14 @@ class CustomerProfileScreen extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text(
-                          userName,
-                          style: AppTypography.serif(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.textPrimary,
+                        Flexible(
+                          child: Text(
+                            userName,
+                            style: AppTypography.serif(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.textPrimary,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 4),
@@ -162,9 +136,16 @@ class CustomerProfileScreen extends StatelessWidget {
                 child: Column(
                   children: [
                     _buildMenuItem(
-                      title: 'My orders',
+                      title: ordersLabel,
                       onTap: onMyOrdersTap,
                     ),
+                    if (onStudioProfileTap != null) ...[
+                      _buildDivider(),
+                      _buildMenuItem(
+                        title: 'Studio profile',
+                        onTap: onStudioProfileTap!,
+                      ),
+                    ],
                     if (onCustomOrdersTap != null) ...[
                       _buildDivider(),
                       _buildMenuItem(

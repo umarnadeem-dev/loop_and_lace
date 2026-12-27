@@ -14,6 +14,9 @@ class UserProfile {
   final String skillLevel;
   final String favoriteCategory;
   final AppRole role;
+
+  /// Blocked accounts can sign in but cannot use the marketplace.
+  final bool isBlocked;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -28,6 +31,7 @@ class UserProfile {
     this.skillLevel = 'Beginner',
     this.favoriteCategory = 'Amigurumi',
     this.role = AppRole.customer,
+    this.isBlocked = false,
     this.createdAt,
     this.updatedAt,
   });
@@ -87,6 +91,7 @@ class UserProfile {
               ? (map['favoriteCategory'] as String).trim()
               : 'Amigurumi',
       role: parseRole(map['role'] as String?),
+      isBlocked: map['isBlocked'] == true,
       createdAt: _parseTimestamp(map['createdAt']),
       updatedAt: _parseTimestamp(map['updatedAt']),
     );
@@ -141,6 +146,7 @@ class UserProfile {
     String? skillLevel,
     String? favoriteCategory,
     AppRole? role,
+    bool? isBlocked,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -155,6 +161,7 @@ class UserProfile {
       skillLevel: skillLevel ?? this.skillLevel,
       favoriteCategory: favoriteCategory ?? this.favoriteCategory,
       role: role ?? this.role,
+      isBlocked: isBlocked ?? this.isBlocked,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -183,6 +190,7 @@ class VendorApplication {
   final String studioName;
   final String bio;
   final String location;
+  final String imagePath;
   final String status; // 'Pending', 'Active', 'Suspended'
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -193,6 +201,7 @@ class VendorApplication {
     required this.studioName,
     required this.bio,
     required this.location,
+    this.imagePath = '',
     this.status = 'Pending',
     this.createdAt,
     this.updatedAt,
@@ -209,6 +218,7 @@ class VendorApplication {
       studioName: (map['name'] as String?)?.trim() ?? '',
       bio: (map['bio'] as String?)?.trim() ?? '',
       location: (map['location'] as String?)?.trim() ?? '',
+      imagePath: (map['imagePath'] as String?)?.trim() ?? '',
       status: (map['status'] as String?)?.trim().isNotEmpty == true
           ? (map['status'] as String).trim()
           : 'Pending',

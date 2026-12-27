@@ -5,6 +5,7 @@ import '../../models/marketplace_models.dart';
 import '../../services/auth_service.dart';
 import '../../services/order_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_commerce_viewmodels.dart';
 import '../../widgets/crochet_image.dart';
 
 class OrdersTrackingScreen extends StatefulWidget {
@@ -34,11 +35,8 @@ class OrdersTrackingScreen extends StatefulWidget {
 }
 
 class _OrdersTrackingScreenState extends State<OrdersTrackingScreen> {
-  String _selectedTab = 'Active';
-  final List<String> _tabs = ['Active', 'Delivered', 'Cancelled'];
-  late Stream<List<OrderRecord>> _ordersStream;
+  late final OrdersTrackingViewModel _viewModel;
 
-  OrderService get _service => widget.orderService ?? OrderService.instance;
   String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
       ? widget.uid!.trim()
       : (AuthService.instance.currentUser?.uid ?? '');
@@ -46,16 +44,22 @@ class _OrdersTrackingScreenState extends State<OrdersTrackingScreen> {
   @override
   void initState() {
     super.initState();
-    _ordersStream = _service.watchCustomerOrders(_resolvedUid);
+    _viewModel = OrdersTrackingViewModel(
+      uid: _resolvedUid,
+      orderService: widget.orderService,
+    );
   }
 
   @override
   void didUpdateWidget(covariant OrdersTrackingScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.uid != widget.uid ||
-        oldWidget.orderService != widget.orderService) {
-      _ordersStream = _service.watchCustomerOrders(_resolvedUid);
-    }
+    _viewModel.updateUid(_resolvedUid);
+  }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
   String _formatRs(int amount) {
@@ -83,28 +87,10 @@ class _OrdersTrackingScreenState extends State<OrdersTrackingScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: StreamBuilder<List<OrderRecord>>(
-          stream: _ordersStream,
-          builder: (context, snapshot) {
-            final allOrders = snapshot.data ?? const <OrderRecord>[];
-            final activeOrders = allOrders
-                .where(
-                  (o) =>
-                      o.status == OrderStatus.pending ||
-                      o.status == OrderStatus.making ||
-                      o.status == OrderStatus.shipped,
-                )
-                .toList();
-            final deliveredOrders = allOrders
-                .where((o) => o.status == OrderStatus.delivered)
-                .toList();
-            final cancelledOrders = allOrders
-                .where((o) => o.status == OrderStatus.cancelled)
-                .toList();
-
-            List<OrderRecord> currentList = activeOrders;
-            if (_selectedTab == 'Delivered') currentList = deliveredOrders;
-            if (_selectedTab == 'Cancelled') currentList = cancelledOrders;
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final currentList = _viewModel.filteredOrders;
 
             return SingleChildScrollView(
               padding:
@@ -188,19 +174,15 @@ class _OrdersTrackingScreenState extends State<OrdersTrackingScreen> {
                   const SizedBox(height: 18),
 
                   Row(
-                    children: _tabs.map((tab) {
-                      final isSelected = _selectedTab == tab;
+                    children: OrdersTrackingViewModel.tabs.map((tab) {
+                      final isSelected = _viewModel.selectedTab == tab;
                       return Padding(
                         padding: const EdgeInsets.only(right: 8.0),
                         child: ChoiceChip(
                           label: Text(tab),
                           selected: isSelected,
                           onSelected: (selected) {
-                            if (selected) {
-                              setState(() {
-                                _selectedTab = tab;
-                              });
-                            }
+                            if (selected) _viewModel.selectTab(tab);
                           },
                           labelStyle: AppTypography.sans(
                             fontSize: 12,
@@ -231,8 +213,7 @@ class _OrdersTrackingScreenState extends State<OrdersTrackingScreen> {
                   ),
                   const SizedBox(height: 20),
 
-                  if (snapshot.connectionState == ConnectionState.waiting &&
-                      !snapshot.hasData)
+                  if (_viewModel.isLoading)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 48),
                       child: Center(
@@ -241,7 +222,7 @@ class _OrdersTrackingScreenState extends State<OrdersTrackingScreen> {
                         ),
                       ),
                     )
-                  else if (snapshot.hasError)
+                  else if (_viewModel.hasError)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 40),
                       child: Center(
@@ -255,8 +236,9 @@ class _OrdersTrackingScreenState extends State<OrdersTrackingScreen> {
                       ),
                     )
                   else ...[
-                    if (_selectedTab == 'Active' && activeOrders.isNotEmpty) ...[
-                      _buildActiveHeroCard(activeOrders.first),
+                    if (_viewModel.selectedTab == 'Active' &&
+                        currentList.isNotEmpty) ...[
+                      _buildActiveHeroCard(currentList.first),
                       const SizedBox(height: 16),
                     ],
                     if (currentList.isEmpty)
@@ -272,7 +254,7 @@ class _OrdersTrackingScreenState extends State<OrdersTrackingScreen> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                'No ${_selectedTab.toLowerCase()} orders',
+                                'No ${_viewModel.selectedTab.toLowerCase()} orders',
                                 style: AppTypography.sans(
                                   fontSize: 13,
                                   color: AppColors.textSecondary,

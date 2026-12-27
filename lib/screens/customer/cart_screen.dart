@@ -5,6 +5,7 @@ import '../../models/marketplace_models.dart';
 import '../../services/auth_service.dart';
 import '../../services/cart_wishlist_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_commerce_viewmodels.dart';
 import '../../widgets/crochet_image.dart';
 
 class CartScreen extends StatefulWidget {
@@ -31,18 +32,7 @@ class CartScreen extends StatefulWidget {
 }
 
 class _CartScreenState extends State<CartScreen> {
-  String _selectedPaymentMethod = 'Cash on Delivery';
-  final List<String> _paymentMethods = [
-    'Cash on Delivery',
-    'JazzCash / EasyPaisa',
-    'Credit / Debit Card',
-  ];
-  final int _deliveryFee = 250;
-  late Stream<List<CartEntry>> _cartStream;
-  String? _busyCartId;
-
-  CartWishlistService get _service =>
-      widget.cartWishlistService ?? CartWishlistService.instance;
+  late final CartViewModel _viewModel;
 
   String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
       ? widget.uid!.trim()
@@ -51,38 +41,33 @@ class _CartScreenState extends State<CartScreen> {
   @override
   void initState() {
     super.initState();
-    _cartStream = _service.watchCart(_resolvedUid);
+    _viewModel = CartViewModel(
+      uid: _resolvedUid,
+      cartWishlistService: widget.cartWishlistService,
+    );
   }
 
   @override
   void didUpdateWidget(covariant CartScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.uid != widget.uid ||
-        oldWidget.cartWishlistService != widget.cartWishlistService) {
-      _cartStream = _service.watchCart(_resolvedUid);
-    }
+    _viewModel.updateUid(_resolvedUid);
+  }
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
   Future<void> _changeQuantity(CartEntry entry, int newQty) async {
-    setState(() => _busyCartId = entry.id);
-    try {
-      await _service.updateCartQuantity(
-        uid: _resolvedUid,
-        cartItemId: entry.id,
-        quantity: newQty,
-      );
-    } on CartWishlistException catch (e) {
-      if (!mounted) return;
+    final error = await _viewModel.changeQuantity(entry, newQty);
+    if (error != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(e.message),
+          content: Text(error),
           backgroundColor: const Color(0xFFD32F2F),
         ),
       );
-    } finally {
-      if (mounted) {
-        setState(() => _busyCartId = null);
-      }
     }
   }
 
@@ -95,14 +80,14 @@ class _CartScreenState extends State<CartScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: StreamBuilder<List<CartEntry>>(
-          stream: _cartStream,
-          builder: (context, snapshot) {
-            final entries = snapshot.data ?? const <CartEntry>[];
-            final subtotal = entries.fold<int>(0, (s, e) => s + e.totalPrice);
-            final delivery = entries.isEmpty ? 0 : _deliveryFee;
-            final total = subtotal + delivery;
-            final totalItems = entries.fold<int>(0, (s, e) => s + e.quantity);
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final entries = _viewModel.entries;
+            final subtotal = _viewModel.subtotal;
+            final delivery = _viewModel.delivery;
+            final total = _viewModel.total;
+            final totalItems = _viewModel.totalItems;
 
             return SingleChildScrollView(
               padding:
@@ -169,8 +154,7 @@ class _CartScreenState extends State<CartScreen> {
                   ),
                   const SizedBox(height: 20),
 
-                  if (snapshot.connectionState == ConnectionState.waiting &&
-                      !snapshot.hasData)
+                  if (_viewModel.isLoading)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 60),
                       child: Center(
@@ -179,7 +163,7 @@ class _CartScreenState extends State<CartScreen> {
                         ),
                       ),
                     )
-                  else if (snapshot.hasError)
+                  else if (_viewModel.hasError)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 48),
                       child: Center(
@@ -316,8 +300,9 @@ class _CartScreenState extends State<CartScreen> {
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
-                        children: _paymentMethods.map((method) {
-                          final isSelected = _selectedPaymentMethod == method;
+                        children: CartViewModel.paymentMethods.map((method) {
+                          final isSelected =
+                              _viewModel.selectedPaymentMethod == method;
                           return Padding(
                             padding: const EdgeInsets.only(right: 8.0),
                             child: ChoiceChip(
@@ -325,9 +310,7 @@ class _CartScreenState extends State<CartScreen> {
                               selected: isSelected,
                               onSelected: (selected) {
                                 if (selected) {
-                                  setState(() {
-                                    _selectedPaymentMethod = method;
-                                  });
+                                  _viewModel.selectPaymentMethod(method);
                                 }
                               },
                               labelStyle: AppTypography.sans(
@@ -374,7 +357,7 @@ class _CartScreenState extends State<CartScreen> {
                               if (widget.onProceedToCheckoutWithMethod != null) {
                                 widget.onProceedToCheckoutWithMethod!(
                                   cartItems,
-                                  _selectedPaymentMethod,
+                                  _viewModel.selectedPaymentMethod,
                                 );
                               } else if (widget.onProceedToCheckout != null) {
                                 widget.onProceedToCheckout!(cartItems);
@@ -411,7 +394,7 @@ class _CartScreenState extends State<CartScreen> {
   }
 
   Widget _buildCartItemCard(CartEntry entry) {
-    final isBusy = _busyCartId == entry.id;
+    final isBusy = _viewModel.busyCartId == entry.id;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),

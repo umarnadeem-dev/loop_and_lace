@@ -5,6 +5,7 @@ import '../../services/user_profile_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/auth_validators.dart';
 import '../../utils/screen_catalog.dart';
+import '../../viewmodels/auth_viewmodel.dart';
 import '../../widgets/auth_message_banner.dart';
 import '../../widgets/google_sign_in_button.dart';
 
@@ -14,6 +15,7 @@ class SignUpScreen extends StatefulWidget {
   final VoidCallback onBack;
   final AuthService? authService;
   final UserProfileService? userProfileService;
+  final AuthViewModel? viewModel;
 
   const SignUpScreen({
     super.key,
@@ -22,6 +24,7 @@ class SignUpScreen extends StatefulWidget {
     required this.onBack,
     this.authService,
     this.userProfileService,
+    this.viewModel,
   });
 
   @override
@@ -38,15 +41,19 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
-  bool _isEmailLoading = false;
-  bool _isGoogleLoading = false;
-  String? _errorMessage;
-  AppRole _selectedRole = AppRole.customer;
+  late final AuthViewModel _viewModel;
+  late final bool _ownsViewModel;
 
-  bool get _isBusy => _isEmailLoading || _isGoogleLoading;
-  AuthService get _authService => widget.authService ?? AuthService.instance;
-  UserProfileService get _userProfileService =>
-      widget.userProfileService ?? UserProfileService.instance;
+  @override
+  void initState() {
+    super.initState();
+    _ownsViewModel = widget.viewModel == null;
+    _viewModel = widget.viewModel ??
+        AuthViewModel(
+          authService: widget.authService,
+          userProfileService: widget.userProfileService,
+        );
+  }
 
   @override
   void dispose() {
@@ -54,102 +61,59 @@ class _SignUpScreenState extends State<SignUpScreen> {
     _emailController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
+    if (_ownsViewModel) {
+      _viewModel.dispose();
+    }
     super.dispose();
   }
 
   Future<void> _submitSignUp() async {
     FocusScope.of(context).unfocus();
-    setState(() => _errorMessage = null);
+    _viewModel.clearMessages();
 
     if (!(_formKey.currentState?.validate() ?? false)) {
       return;
     }
 
-    setState(() => _isEmailLoading = true);
-    try {
-      final credential = await _authService.signUp(
-        fullName: _nameController.text.trim(),
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-      );
-      final applyAsVendor = _selectedRole == AppRole.vendor;
-      if (credential.user != null) {
-        await _userProfileService.ensureUserDocument(
-          credential.user!,
-          preferredName: _nameController.text.trim(),
-          applyAsVendor: applyAsVendor,
-        );
-      }
-      if (!mounted) return;
-      if (applyAsVendor) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Account created! Your vendor application has been submitted for admin approval.',
-            ),
-            backgroundColor: AppColors.primary,
+    final applyAsVendor = _viewModel.selectedRole == AppRole.vendor;
+    final success = await _viewModel.signUp(
+      fullName: _nameController.text,
+      email: _emailController.text,
+      password: _passwordController.text,
+    );
+    if (!success || !mounted) return;
+
+    if (applyAsVendor) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Account created! Your vendor application has been submitted for admin approval.',
           ),
-        );
-      }
-      widget.onSignUpSuccess(AppRole.customer);
-    } on AuthException catch (e) {
-      if (!mounted) return;
-      setState(() => _errorMessage = e.message);
-    } on UserProfileException catch (e) {
-      if (!mounted) return;
-      setState(() => _errorMessage = e.message);
-    } finally {
-      if (mounted) {
-        setState(() => _isEmailLoading = false);
-      }
+          backgroundColor: AppColors.primary,
+        ),
+      );
     }
+    widget.onSignUpSuccess(AppRole.customer);
   }
 
   Future<void> _submitGoogleSignUp() async {
     FocusScope.of(context).unfocus();
-    setState(() {
-      _errorMessage = null;
-      _isGoogleLoading = true;
-    });
-    try {
-      final credential = await _authService.signInWithGoogle();
-      if (credential == null) return;
-      final applyAsVendor = _selectedRole == AppRole.vendor;
-      if (credential.user != null) {
-        await _userProfileService.ensureUserDocument(
-          credential.user!,
-          applyAsVendor: applyAsVendor,
-        );
-      }
-      if (!mounted) return;
-      if (applyAsVendor) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Signed in! Your vendor application has been submitted for admin approval.',
-            ),
-            backgroundColor: AppColors.primary,
-          ),
-        );
-      }
-      widget.onSignUpSuccess(AppRole.customer);
-    } on AuthException catch (e) {
-      if (!mounted) return;
-      setState(() => _errorMessage = e.message);
-    } on UserProfileException catch (e) {
-      if (!mounted) return;
-      setState(() => _errorMessage = e.message);
-    } finally {
-      if (mounted) {
-        setState(() => _isGoogleLoading = false);
-      }
-    }
-  }
+    final applyAsVendor = _viewModel.selectedRole == AppRole.vendor;
+    final success =
+        await _viewModel.signInWithGoogle(applyAsVendor: applyAsVendor);
+    if (!success || !mounted) return;
 
-  void _clearError() {
-    if (_errorMessage != null) {
-      setState(() => _errorMessage = null);
+    if (applyAsVendor) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Signed in! Your vendor application has been submitted for admin approval.',
+          ),
+          backgroundColor: AppColors.primary,
+        ),
+      );
     }
+    widget.onSignUpSuccess(AppRole.customer);
   }
 
   @override
@@ -157,20 +121,26 @@ class _SignUpScreenState extends State<SignUpScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Back Button
-                IconButton(
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                  icon: const Icon(Icons.arrow_back_ios_new, size: 20),
-                  onPressed: _isBusy ? null : widget.onBack,
-                ),
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final isBusy = _viewModel.isBusy;
+            final errorMessage = _viewModel.errorMessage;
+            return SingleChildScrollView(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Back Button
+                    IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      icon: const Icon(Icons.arrow_back_ios_new, size: 20),
+                      onPressed: isBusy ? null : widget.onBack,
+                    ),
                 const SizedBox(height: 20),
 
                 // Title and Subtitle
@@ -204,7 +174,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     children: [
                       Expanded(
                         child: InkWell(
-                          onTap: _isBusy ? null : widget.onSwitchToLogin,
+                          onTap: isBusy ? null : widget.onSwitchToLogin,
                           borderRadius: BorderRadius.circular(20),
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 10),
@@ -262,11 +232,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _nameController,
-                  enabled: !_isBusy,
+                  enabled: !isBusy,
                   textCapitalization: TextCapitalization.words,
                   textInputAction: TextInputAction.next,
                   validator: AuthValidators.validateFullName,
-                  onChanged: (_) => _clearError(),
+                  onChanged: (_) => _viewModel.clearMessages(),
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.person_outline, size: 20, color: AppColors.textMuted),
                     hintText: 'Enter your name',
@@ -286,11 +256,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _emailController,
-                  enabled: !_isBusy,
+                  enabled: !isBusy,
                   keyboardType: TextInputType.emailAddress,
                   textInputAction: TextInputAction.next,
                   validator: AuthValidators.validateEmail,
-                  onChanged: (_) => _clearError(),
+                  onChanged: (_) => _viewModel.clearMessages(),
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.mail_outline, size: 20, color: AppColors.textMuted),
                     hintText: 'Enter your email',
@@ -310,12 +280,12 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _passwordController,
-                  enabled: !_isBusy,
+                  enabled: !isBusy,
                   obscureText: _obscurePassword,
                   textInputAction: TextInputAction.next,
                   validator: (val) =>
                       AuthValidators.validatePassword(val, isSignUp: true),
-                  onChanged: (_) => _clearError(),
+                  onChanged: (_) => _viewModel.clearMessages(),
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.lock_outline, size: 20, color: AppColors.textMuted),
                     suffixIcon: IconButton(
@@ -347,14 +317,14 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _confirmPasswordController,
-                  enabled: !_isBusy,
+                  enabled: !isBusy,
                   obscureText: _obscureConfirmPassword,
                   textInputAction: TextInputAction.done,
                   validator: (val) => AuthValidators.validateConfirmPassword(
                     val,
                     _passwordController.text,
                   ),
-                  onChanged: (_) => _clearError(),
+                  onChanged: (_) => _viewModel.clearMessages(),
                   onFieldSubmitted: (_) => _submitSignUp(),
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.lock_outline, size: 20, color: AppColors.textMuted),
@@ -408,8 +378,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 ),
                 const SizedBox(height: 24),
 
-                if (_errorMessage != null) ...[
-                  AuthMessageBanner(message: _errorMessage!),
+                if (errorMessage != null) ...[
+                  AuthMessageBanner(message: errorMessage),
                   const SizedBox(height: 16),
                 ],
 
@@ -418,8 +388,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   width: double.infinity,
                   height: 52,
                   child: ElevatedButton(
-                    onPressed: _isBusy ? null : _submitSignUp,
-                    child: _isEmailLoading
+                    onPressed: isBusy ? null : _submitSignUp,
+                    child: _viewModel.isEmailLoading
                         ? const SizedBox(
                             width: 22,
                             height: 22,
@@ -435,8 +405,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
                 // Google Sign-In Button
                 GoogleSignInButton(
-                  onPressed: _isBusy ? null : _submitGoogleSignUp,
-                  isLoading: _isGoogleLoading,
+                  onPressed: isBusy ? null : _submitGoogleSignUp,
+                  isLoading: _viewModel.isGoogleLoading,
                 ),
                 const SizedBox(height: 16),
 
@@ -454,6 +424,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
               ],
             ),
           ),
+        );
+          },
         ),
       ),
     );
@@ -464,15 +436,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
     required String title,
     required String subtitle,
   }) {
-    final isSelected = _selectedRole == role;
+    final isSelected = _viewModel.selectedRole == role;
     return GestureDetector(
-      onTap: _isBusy
-          ? null
-          : () {
-              setState(() {
-                _selectedRole = role;
-              });
-            },
+      onTap: _viewModel.isBusy ? null : () => _viewModel.selectRole(role),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(

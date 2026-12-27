@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
+import '../utils/image_source.dart';
 
 class CrochetImage extends StatelessWidget {
   final String imagePath;
@@ -56,6 +57,23 @@ class CrochetImage extends StatelessWidget {
       return ClipRRect(
         borderRadius: radius,
         child: _buildFallback(radius),
+      );
+    }
+
+    if (ImageSource.isUploaded(trimmed)) {
+      final bytes = ImageSource.decode(trimmed);
+      return ClipRRect(
+        borderRadius: radius,
+        child: bytes == null
+            ? _buildFallback(radius)
+            : Image.memory(
+                bytes,
+                width: width,
+                height: height,
+                fit: fit,
+                gaplessPlayback: true,
+                errorBuilder: (_, _, _) => _buildFallback(radius),
+              ),
       );
     }
 

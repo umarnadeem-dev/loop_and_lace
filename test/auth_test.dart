@@ -8,6 +8,8 @@ import 'package:loop_and_lace/main.dart';
 import 'package:loop_and_lace/services/auth_service.dart';
 import 'package:loop_and_lace/services/user_profile_service.dart';
 import 'package:loop_and_lace/utils/auth_validators.dart';
+import 'package:loop_and_lace/utils/screen_catalog.dart';
+import 'package:loop_and_lace/viewmodels/auth_viewmodel.dart';
 
 import 'user_profile_test.dart';
 
@@ -519,6 +521,74 @@ void main() {
       expect(find.text('Hello, Ayesha'), findsOneWidget);
       expect(store.users['google-uid-1']?['role'], 'customer');
       expect(store.vendors['google-uid-1']?['status'], 'Pending');
+    });
+  });
+
+  group('AuthViewModel Unit Tests', () {
+    test('login, signup, password reset, and Google Sign-In state transitions',
+        () async {
+      final fakeAuth = FakeFirebaseAuth();
+      var shouldCancelGoogle = true;
+      final authService = AuthService(
+        firebaseAuth: fakeAuth,
+        googleCredentialFetcher: () async {
+          if (shouldCancelGoogle) return null;
+          return FakeAuthCredential();
+        },
+      );
+      final store = InMemoryUserProfileStore();
+      final profileService = UserProfileService(
+        store: store,
+        useServerTimestamps: false,
+      );
+      final viewModel = AuthViewModel(
+        authService: authService,
+        userProfileService: profileService,
+      );
+
+      // Sign up as vendor applicant
+      viewModel.selectRole(AppRole.vendor);
+      expect(viewModel.selectedRole, AppRole.vendor);
+
+      final signedUp = await viewModel.signUp(
+        fullName: 'Sara Khan',
+        email: 'sara@example.com',
+        password: 'password123',
+      );
+      expect(signedUp, isTrue);
+      expect(viewModel.isBusy, isFalse);
+      expect(viewModel.errorMessage, isNull);
+      expect(store.users['uid-1']?['role'], 'customer');
+      expect(store.vendors['uid-1']?['status'], 'Pending');
+
+      // Login failure sets errorMessage and clearMessages clears it
+      final badLogin = await viewModel.login(
+        email: 'sara@example.com',
+        password: 'wrong-password',
+      );
+      expect(badLogin, isFalse);
+      expect(viewModel.errorMessage, isNotNull);
+      viewModel.clearMessages();
+      expect(viewModel.errorMessage, isNull);
+
+      // Password reset sets emailSent
+      final resetOk = await viewModel.sendPasswordReset(email: 'sara@example.com');
+      expect(resetOk, isTrue);
+      expect(viewModel.emailSent, isTrue);
+      expect(fakeAuth.resetEmailsSent, contains('sara@example.com'));
+
+      // Cancelled Google Sign-In returns false without error
+      final cancelledGoogle = await viewModel.signInWithGoogle();
+      expect(cancelledGoogle, isFalse);
+      expect(viewModel.errorMessage, isNull);
+
+      // Successful Google Sign-In returns true
+      shouldCancelGoogle = false;
+      final okGoogle = await viewModel.signInWithGoogle();
+      expect(okGoogle, isTrue);
+      expect(viewModel.errorMessage, isNull);
+
+      viewModel.dispose();
     });
   });
 }

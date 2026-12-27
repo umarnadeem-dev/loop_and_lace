@@ -3,7 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 
 import '../data/mock_data.dart';
 import '../models/catalog_models.dart';
-import '../utils/local_image_gallery.dart';
+import '../utils/image_source.dart';
 
 /// User-friendly exception for Firestore catalog/product/pattern errors.
 class CatalogException implements Exception {
@@ -45,6 +45,11 @@ abstract class CatalogStore {
     required Map<String, dynamic> productData,
     required List<Map<String, dynamic>> stepsData,
   });
+
+  Future<void> updateProductFields(
+    String productId,
+    Map<String, dynamic> data,
+  );
 
   Future<void> deleteProductAndSteps(String productId);
 
@@ -159,6 +164,14 @@ class FirestoreCatalogStore implements CatalogStore {
   }
 
   @override
+  Future<void> updateProductFields(
+    String productId,
+    Map<String, dynamic> data,
+  ) {
+    return _productsRef.doc(productId).update(data);
+  }
+
+  @override
   Future<void> deleteProductAndSteps(String productId) async {
     final existingSteps = await _stepsRef(productId).get();
     final batch = _db.batch();
@@ -214,7 +227,7 @@ class FirestoreCatalogStore implements CatalogStore {
 }
 
 /// Manages Products, Categories, Crochet Patterns, and Pattern Steps in Firestore
-/// using bundled local Flutter asset images.
+/// using bundled gallery images or photos uploaded from the user's device.
 class CatalogService {
   CatalogService({
     CatalogStore? store,
@@ -270,6 +283,7 @@ class CatalogService {
   Stream<List<CatalogListing>> watchListings({
     bool? isPattern,
     String? vendorId,
+    bool includeHidden = false,
   }) {
     if (!isAvailable) {
       return Stream<List<CatalogListing>>.value(const []);
@@ -277,7 +291,7 @@ class CatalogService {
     return _store.watchProducts().map((records) {
       final items = records
           .map((r) => CatalogListing.fromMap(r.data, id: r.id))
-          .where((item) => item.isActive)
+          .where((item) => includeHidden || item.isVisible)
           .where((item) => isPattern == null || item.isPattern == isPattern)
           .where((item) =>
               vendorId == null ||
@@ -379,11 +393,14 @@ class CatalogService {
     }
   }
 
+  /// Saves changes to a listing. [newVendorId] moves it to another studio and
+  /// is only accepted by the security rules for admins.
   Future<void> updateListing({
     required String vendorId,
     required CatalogListing existingListing,
     required CatalogListing updatedListing,
     List<PatternStepModel> steps = const [],
+    String? newVendorId,
   }) async {
     _ensureConfigured(vendorId);
     if (existingListing.id.trim().isEmpty) {
@@ -400,7 +417,7 @@ class CatalogService {
 
       final modelToSave = updatedListing.copyWith(
         id: existingListing.id,
-        vendorId: existingListing.vendorId,
+        vendorId: newVendorId ?? existingListing.vendorId,
         imagePath: primaryImage,
         imageUrls: selectedPaths,
       );
@@ -409,9 +426,13 @@ class CatalogService {
 
       await _store.updateProductWithSteps(
         productId: existingListing.id,
-        productData: modelToSave.toUpdateMap(
-          useServerTimestamp: _useServerTimestamps,
-        ),
+        productData: {
+          ...modelToSave.toUpdateMap(
+            useServerTimestamp: _useServerTimestamps,
+          ),
+          if (newVendorId != null && newVendorId != existingListing.vendorId)
+            ...{'vendorId': newVendorId, 'vendorSuspended': false},
+        },
         stepsData: normalizedSteps
             .map((s) => s.toMap(
                   totalSteps: normalizedSteps.length,
@@ -429,6 +450,34 @@ class CatalogService {
     } catch (_) {
       throw const CatalogException(
         'Unable to update listing right now. Please try again.',
+      );
+    }
+  }
+
+  /// Lets a vendor take a listing off sale, or put it back, without deleting.
+  Future<void> setListingActive({
+    required String vendorId,
+    required CatalogListing listing,
+    required bool isActive,
+  }) async {
+    _ensureConfigured(vendorId);
+    if (isActive && listing.hiddenByAdmin) {
+      throw const CatalogException(
+        'An admin hid this listing. Please contact support to restore it.',
+        code: 'permission-denied',
+      );
+    }
+    try {
+      await _store.updateProductFields(listing.id, {
+        'isActive': isActive,
+        'updatedAt': _useServerTimestamps
+            ? FieldValue.serverTimestamp()
+            : DateTime.now().toIso8601String(),
+      });
+    } on FirebaseException catch (e) {
+      throw CatalogException(
+        _mapFirestoreError(e, 'Unable to update listing visibility.'),
+        code: e.code,
       );
     }
   }
@@ -638,14 +687,14 @@ class CatalogService {
     final imagePaths = _resolveImagePaths(listing);
     if (imagePaths.isEmpty) {
       throw const CatalogException(
-        'Please select at least one local image from the gallery.',
+        'Please add at least one photo.',
         code: 'invalid-argument',
       );
     }
     for (final path in imagePaths) {
-      if (!LocalImageGallery.isValidLocalAssetPath(path)) {
+      if (!ImageSource.isValid(path)) {
         throw const CatalogException(
-          'Please select a valid local gallery image.',
+          'Please choose a gallery image or upload a photo from your device.',
           code: 'invalid-argument',
         );
       }

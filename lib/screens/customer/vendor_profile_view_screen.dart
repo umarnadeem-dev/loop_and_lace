@@ -2,25 +2,29 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/app_models.dart';
-import '../../models/catalog_models.dart';
 import '../../models/marketplace_models.dart';
-import '../../models/user_profile.dart';
 import '../../services/catalog_service.dart';
 import '../../services/engagement_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_account_viewmodels.dart';
 import '../../widgets/crochet_image.dart';
+import '../../widgets/profile_avatar.dart';
 
 class VendorProfileViewScreen extends StatefulWidget {
   final String vendorName;
+  final String vendorId;
   final VoidCallback onBack;
   final Function(ProductItem) onProductTap;
-  final VoidCallback onRequestCustomTap;
+
+  /// Called with the studio's account id, or '' for demo studios.
+  final ValueChanged<String> onRequestCustomTap;
   final CatalogService? catalogService;
   final EngagementService? engagementService;
 
   const VendorProfileViewScreen({
     super.key,
     required this.vendorName,
+    this.vendorId = '',
     required this.onBack,
     required this.onProductTap,
     required this.onRequestCustomTap,
@@ -36,28 +40,24 @@ class VendorProfileViewScreen extends StatefulWidget {
 class _VendorProfileViewScreenState extends State<VendorProfileViewScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  late Stream<List<VendorApplication>> _vendorsStream;
-  late Stream<List<CatalogListing>> _listingsStream;
-  late Stream<List<ProductReview>> _reviewsStream;
-
-  CatalogService get _catalogService =>
-      widget.catalogService ?? CatalogService.instance;
-  EngagementService get _engagementService =>
-      widget.engagementService ?? EngagementService.instance;
+  late final VendorProfileViewModel _viewModel;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
-    _vendorsStream = _engagementService.watchActiveVendors();
-    _listingsStream = _catalogService.watchListings();
-    _reviewsStream =
-        _engagementService.watchReviews(makerName: widget.vendorName);
+    _viewModel = VendorProfileViewModel(
+      vendorName: widget.vendorName,
+      vendorId: widget.vendorId,
+      catalogService: widget.catalogService,
+      engagementService: widget.engagementService,
+    );
   }
 
   @override
   void dispose() {
     _tabController.dispose();
+    _viewModel.dispose();
     super.dispose();
   }
 
@@ -66,15 +66,10 @@ class _VendorProfileViewScreenState extends State<VendorProfileViewScreen>
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: StreamBuilder<List<VendorApplication>>(
-          stream: _vendorsStream,
-          builder: (context, vendorSnap) {
-            final activeVendors = vendorSnap.data ?? const [];
-            final matchedVendor = activeVendors.where((v) {
-              final target = widget.vendorName.trim().toLowerCase();
-              return v.studioName.trim().toLowerCase() == target;
-            }).firstOrNull;
-
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final matchedVendor = _viewModel.matchedVendor;
             final studioName =
                 matchedVendor?.studioName.isNotEmpty == true
                     ? matchedVendor!.studioName
@@ -85,44 +80,12 @@ class _VendorProfileViewScreenState extends State<VendorProfileViewScreen>
             final bio = matchedVendor?.bio.isNotEmpty == true
                 ? matchedVendor!.bio
                 : 'Passionate Pakistani crochet maker crafting heirloom pieces.';
-            final avatarLetter = studioName.isNotEmpty
-                ? studioName[0].toUpperCase()
-                : 'S';
+            final reviews = _viewModel.reviews;
+            final avgRating = _viewModel.averageRating;
+            final displayProducts = _viewModel.vendorProducts;
+            final displayPatterns = _viewModel.vendorPatterns;
 
-            return StreamBuilder<List<ProductReview>>(
-              stream: _reviewsStream,
-              builder: (context, reviewSnap) {
-                final reviews = reviewSnap.data ?? const <ProductReview>[];
-                final avgRating = reviews.isNotEmpty
-                    ? (reviews.fold<double>(0, (s, r) => s + r.rating) /
-                        reviews.length)
-                    : 4.9;
-
-                return StreamBuilder<List<CatalogListing>>(
-                  stream: _listingsStream,
-                  builder: (context, catalogSnap) {
-                    final allListings = catalogSnap.data ?? const [];
-                    final makerItems = allListings
-                        .where(
-                          (item) =>
-                              item.maker.trim().toLowerCase() ==
-                                  studioName.trim().toLowerCase() ||
-                              item.maker
-                                  .toLowerCase()
-                                  .contains(studioName.toLowerCase()),
-                        )
-                        .toList();
-
-                    final displayProducts = makerItems
-                        .where((i) => !i.isPattern)
-                        .map((i) => i.toProductItem())
-                        .toList();
-                    final displayPatterns = makerItems
-                        .where((i) => i.isPattern)
-                        .map((i) => i.toProductItem())
-                        .toList();
-
-                    return NestedScrollView(
+            return NestedScrollView(
                       headerSliverBuilder: (context, innerBoxIsScrolled) {
                         return [
                           SliverToBoxAdapter(
@@ -185,15 +148,10 @@ class _VendorProfileViewScreenState extends State<VendorProfileViewScreen>
                                             width: 2,
                                           ),
                                         ),
-                                        child: Center(
-                                          child: Text(
-                                            avatarLetter,
-                                            style: AppTypography.serif(
-                                              fontSize: 32,
-                                              fontWeight: FontWeight.bold,
-                                              color: AppColors.primary,
-                                            ),
-                                          ),
+                                        child: ProfileAvatar(
+                                          name: studioName,
+                                          imagePath: matchedVendor?.imagePath,
+                                          size: 68,
                                         ),
                                       ),
                                       const SizedBox(width: 16),
@@ -242,7 +200,7 @@ class _VendorProfileViewScreenState extends State<VendorProfileViewScreen>
                                                 ),
                                                 const SizedBox(width: 4),
                                                 Text(
-                                                  '${avgRating.toStringAsFixed(1)} (${reviews.length} reviews) • ${makerItems.length} listings',
+                                                  '${reviews.isEmpty ? 'New' : avgRating.toStringAsFixed(1)} (${reviews.length} reviews) • ${_viewModel.vendorProducts.length + _viewModel.vendorPatterns.length} listings',
                                                   style: AppTypography.sans(
                                                     fontSize: 11,
                                                     fontWeight: FontWeight.w600,
@@ -282,7 +240,9 @@ class _VendorProfileViewScreenState extends State<VendorProfileViewScreen>
                                     width: double.infinity,
                                     height: 46,
                                     child: ElevatedButton.icon(
-                                      onPressed: widget.onRequestCustomTap,
+                                      onPressed: () => widget.onRequestCustomTap(
+                                        _viewModel.requestVendorId,
+                                      ),
                                       icon: const Icon(
                                         Icons.auto_awesome,
                                         size: 16,
@@ -340,10 +300,6 @@ class _VendorProfileViewScreenState extends State<VendorProfileViewScreen>
                         ],
                       ),
                     );
-                  },
-                );
-              },
-            );
           },
         ),
       ),
@@ -434,7 +390,7 @@ class _VendorProfileViewScreenState extends State<VendorProfileViewScreen>
                               ),
                               const SizedBox(width: 2),
                               Text(
-                                '${p.rating}',
+                                p.ratingText,
                                 style: AppTypography.sans(
                                   fontSize: 11,
                                   color: AppColors.textSecondary,

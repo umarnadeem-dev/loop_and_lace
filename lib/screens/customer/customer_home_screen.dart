@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../models/app_models.dart';
-import '../../models/catalog_models.dart';
 import '../../services/auth_service.dart';
 import '../../services/cart_wishlist_service.dart';
 import '../../services/catalog_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_catalog_viewmodels.dart';
 import '../../widgets/crochet_image.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
@@ -41,17 +41,9 @@ class CustomerHomeScreen extends StatefulWidget {
 }
 
 class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
-  String _selectedCategory = 'All';
   final TextEditingController _searchController = TextEditingController();
-  String _searchQuery = '';
-  late Stream<List<CategoryItem>> _categoriesStream;
-  late Stream<List<CatalogListing>> _productsStream;
-  late Stream<Set<String>> _favoriteIdsStream;
+  late final CustomerHomeViewModel _viewModel;
 
-  CatalogService get _catalogService =>
-      widget.catalogService ?? CatalogService.instance;
-  CartWishlistService get _cartWishlistService =>
-      widget.cartWishlistService ?? CartWishlistService.instance;
   String get _resolvedUid => widget.uid?.trim().isNotEmpty == true
       ? widget.uid!.trim()
       : (AuthService.instance.currentUser?.uid ?? '');
@@ -59,41 +51,46 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   @override
   void initState() {
     super.initState();
-    _categoriesStream = _catalogService.watchCategories();
-    _productsStream = _catalogService.watchListings(isPattern: false);
-    _favoriteIdsStream = _cartWishlistService.watchFavoriteIds(_resolvedUid);
+    _viewModel = CustomerHomeViewModel(
+      uid: _resolvedUid,
+      catalogService: widget.catalogService,
+      cartWishlistService: widget.cartWishlistService,
+    );
   }
 
   @override
   void didUpdateWidget(covariant CustomerHomeScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.catalogService != widget.catalogService) {
-      _categoriesStream = _catalogService.watchCategories();
-      _productsStream = _catalogService.watchListings(isPattern: false);
-    }
-    if (oldWidget.uid != widget.uid ||
-        oldWidget.cartWishlistService != widget.cartWishlistService) {
-      _favoriteIdsStream = _cartWishlistService.watchFavoriteIds(_resolvedUid);
-    }
+    _viewModel.updateUid(_resolvedUid);
   }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _viewModel.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final categories = _viewModel.categoryChips.length > 1
+                ? _viewModel.categoryChips
+                : const ['All', 'Amigurumi', 'Wearables', 'Blankets', 'Bags'];
+            final filteredProducts = _viewModel.filteredProducts;
+            final favoriteIds = _viewModel.favoriteIds;
+
+            return SingleChildScrollView(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
               // Top Bar: Greeting & Notifications
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -198,11 +195,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 ),
                 child: TextField(
                   controller: _searchController,
-                  onChanged: (val) {
-                    setState(() {
-                      _searchQuery = val.trim();
-                    });
-                  },
+                  onChanged: _viewModel.setSearchQuery,
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.search, size: 20, color: AppColors.textMuted),
                     hintText: 'Patterns, yarn, makers...',
@@ -210,14 +203,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       fontSize: 14,
                       color: AppColors.textMuted,
                     ),
-                    suffixIcon: _searchQuery.isNotEmpty
+                    suffixIcon: _viewModel.searchQuery.isNotEmpty
                         ? IconButton(
                             icon: const Icon(Icons.clear, size: 18, color: AppColors.textMuted),
                             onPressed: () {
                               _searchController.clear();
-                              setState(() {
-                                _searchQuery = '';
-                              });
+                              _viewModel.setSearchQuery('');
                             },
                           )
                         : null,
@@ -330,66 +321,45 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               const SizedBox(height: 22),
 
               // Category Chips (dynamic from Firestore `categories`)
-              StreamBuilder<List<CategoryItem>>(
-                stream: _categoriesStream,
-                builder: (context, catSnap) {
-                  final dynamicNames = (catSnap.data ?? const <CategoryItem>[])
-                      .map((c) => c.name)
-                      .where((name) => name.isNotEmpty)
-                      .toList();
-                  final categories = <String>[
-                    'All',
-                    ...(dynamicNames.isNotEmpty
-                        ? dynamicNames
-                        : const ['Amigurumi', 'Wearables', 'Blankets', 'Bags']),
-                  ];
-                  return SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: categories.map((cat) {
-                        final isSelected = _selectedCategory == cat;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8.0),
-                          child: ChoiceChip(
-                            label: Text(cat),
-                            selected: isSelected,
-                            onSelected: (selected) {
-                              if (selected) {
-                                setState(() {
-                                  _selectedCategory = cat;
-                                });
-                              }
-                            },
-                            labelStyle: AppTypography.sans(
-                              fontSize: 13,
-                              fontWeight: isSelected
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                              color: isSelected
-                                  ? Colors.white
-                                  : AppColors.textPrimary,
-                            ),
-                            backgroundColor: AppColors.surface,
-                            selectedColor: AppColors.primary,
-                            showCheckmark: false,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(20),
-                              side: BorderSide(
-                                color: isSelected
-                                    ? AppColors.primary
-                                    : AppColors.border,
-                              ),
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: categories.map((cat) {
+                    final isSelected = _viewModel.selectedCategory == cat;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8.0),
+                      child: ChoiceChip(
+                        label: Text(cat),
+                        selected: isSelected,
+                        onSelected: (selected) {
+                          if (selected) _viewModel.selectCategory(cat);
+                        },
+                        labelStyle: AppTypography.sans(
+                          fontSize: 13,
+                          fontWeight:
+                              isSelected ? FontWeight.w600 : FontWeight.w500,
+                          color:
+                              isSelected ? Colors.white : AppColors.textPrimary,
+                        ),
+                        backgroundColor: AppColors.surface,
+                        selectedColor: AppColors.primary,
+                        showCheckmark: false,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(20),
+                          side: BorderSide(
+                            color: isSelected
+                                ? AppColors.primary
+                                : AppColors.border,
                           ),
-                        );
-                      }).toList(),
-                    ),
-                  );
-                },
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
               ),
               const SizedBox(height: 24),
 
@@ -421,108 +391,72 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               const SizedBox(height: 14),
 
               // Product Cards Grid (real-time from Firestore `products`)
-              StreamBuilder<List<CatalogListing>>(
-                stream: _productsStream,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting &&
-                      !snapshot.hasData) {
-                    return const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 40),
-                      child: Center(
-                        child: CircularProgressIndicator(
-                          color: AppColors.primary,
-                        ),
+              if (_viewModel.isLoadingProducts)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 40),
+                  child: Center(
+                    child: CircularProgressIndicator(
+                      color: AppColors.primary,
+                    ),
+                  ),
+                )
+              else if (_viewModel.hasProductsError)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 32),
+                  child: Center(
+                    child: Text(
+                      'Unable to load handmade products right now.',
+                      style: AppTypography.sans(
+                        fontSize: 13,
+                        color: AppColors.textSecondary,
                       ),
-                    );
-                  }
-
-                  if (snapshot.hasError) {
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 32),
-                      child: Center(
-                        child: Text(
-                          'Unable to load handmade products right now.',
+                    ),
+                  ),
+                )
+              else if (filteredProducts.isEmpty)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 36),
+                  child: Center(
+                    child: Column(
+                      children: [
+                        const Icon(
+                          Icons.search_off,
+                          size: 40,
+                          color: AppColors.textMuted,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _viewModel.searchQuery.isNotEmpty
+                              ? 'No items found matching "${_viewModel.searchQuery}"'
+                              : 'No handmade items available in ${_viewModel.selectedCategory} yet.',
+                          textAlign: TextAlign.center,
                           style: AppTypography.sans(
                             fontSize: 13,
                             color: AppColors.textSecondary,
                           ),
                         ),
-                      ),
-                    );
-                  }
-
-                  final allProducts = snapshot.data ?? const [];
-                  final filteredProducts = allProducts
-                      .where((p) {
-                        final matchesCat = _selectedCategory == 'All' ||
-                            p.category.toLowerCase() ==
-                                _selectedCategory.toLowerCase();
-                        final matchesQuery = _searchQuery.isEmpty ||
-                            p.title
-                                .toLowerCase()
-                                .contains(_searchQuery.toLowerCase()) ||
-                            p.maker
-                                .toLowerCase()
-                                .contains(_searchQuery.toLowerCase());
-                        return matchesCat && matchesQuery;
-                      })
-                      .map((e) => e.toProductItem())
-                      .toList();
-
-                  if (filteredProducts.isEmpty) {
-                    return Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(vertical: 36),
-                      child: Center(
-                        child: Column(
-                          children: [
-                            const Icon(
-                              Icons.search_off,
-                              size: 40,
-                              color: AppColors.textMuted,
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              _searchQuery.isNotEmpty
-                                  ? 'No items found matching "$_searchQuery"'
-                                  : 'No handmade items available in $_selectedCategory yet.',
-                              textAlign: TextAlign.center,
-                              style: AppTypography.sans(
-                                fontSize: 13,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }
-
-                  return StreamBuilder<Set<String>>(
-                    stream: _favoriteIdsStream,
-                    builder: (context, favSnap) {
-                      final favoriteIds = favSnap.data ?? const <String>{};
-                      return GridView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          crossAxisSpacing: 14,
-                          mainAxisSpacing: 14,
-                          childAspectRatio: 0.72,
-                        ),
-                        itemCount: filteredProducts.length,
-                        itemBuilder: (context, index) {
-                          final product = filteredProducts[index];
-                          product.isFavorite = favoriteIds.contains(product.id);
-                          return _buildProductCard(product);
-                        },
-                      );
-                    },
-                  );
-                },
-              ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    crossAxisSpacing: 14,
+                    mainAxisSpacing: 14,
+                    childAspectRatio: 0.72,
+                  ),
+                  itemCount: filteredProducts.length,
+                  itemBuilder: (context, index) {
+                    final product = filteredProducts[index];
+                    product.isFavorite = favoriteIds.contains(product.id);
+                    return _buildProductCard(product);
+                  },
+                ),
               if (widget.onCustomOrderTap != null) ...[
                 const SizedBox(height: 20),
                 GestureDetector(
@@ -578,6 +512,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               const SizedBox(height: 16),
             ],
           ),
+        );
+          },
         ),
       ),
     );
@@ -619,21 +555,17 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     right: 8,
                     child: GestureDetector(
                       onTap: () async {
-                        if (_resolvedUid.isEmpty ||
-                            !_cartWishlistService.isAvailable) {
-                          setState(() {
-                            product.isFavorite = !product.isFavorite;
-                          });
-                          return;
-                        }
+                        final messenger = ScaffoldMessenger.of(context);
                         try {
-                          final added =
-                              await _cartWishlistService.toggleFavorite(
-                            uid: _resolvedUid,
-                            product: product,
-                          );
+                          final added = await _viewModel.toggleFavorite(product);
+                          if (added == null) {
+                            setState(() {
+                              product.isFavorite = !product.isFavorite;
+                            });
+                            return;
+                          }
                           if (!mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          messenger.showSnackBar(
                             SnackBar(
                               content: Text(
                                 added
@@ -646,7 +578,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           );
                         } on CartWishlistException catch (e) {
                           if (!mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          messenger.showSnackBar(
                             SnackBar(
                               content: Text(e.message),
                               backgroundColor: const Color(0xFFD32F2F),
@@ -725,7 +657,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           ),
                           const SizedBox(width: 2),
                           Text(
-                            product.rating.toString(),
+                            product.ratingText,
                             style: AppTypography.sans(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,

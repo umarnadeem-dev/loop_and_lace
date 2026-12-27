@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import '../models/app_models.dart';
 import '../models/marketplace_models.dart';
 import '../models/user_address.dart';
+import 'image_upload_service.dart';
 
 class OrderException implements Exception {
   final String message;
@@ -299,6 +300,12 @@ class OrderService {
     final subtotal = items.fold<int>(0, (total, i) => total + i.totalPrice);
     final grandTotal = (subtotal + deliveryFee - discount).clamp(0, 9999999);
 
+    final images = <String, String>{};
+    for (final item in items) {
+      final path = item.product.imagePath;
+      images[path] ??= await ImageUploadService.instance.toThumbnail(path);
+    }
+
     final orderLines = items
         .map(
           (item) => OrderLineItem(
@@ -311,7 +318,7 @@ class OrderService {
             price: item.product.price,
             quantity: item.quantity,
             selectedColor: item.selectedColor,
-            imagePath: item.product.imagePath,
+            imagePath: images[item.product.imagePath] ?? '',
             isPattern: item.product.isPattern,
           ),
         )
@@ -385,6 +392,12 @@ class OrderService {
         );
       } catch (_) {}
 
+      await _notifyVendors(
+        order,
+        title: 'New order $orderNumber',
+        describe: (summary) => '${order.customerName} ordered $summary.',
+      );
+
       return order;
     } on FirebaseException catch (e) {
       throw OrderException(
@@ -401,6 +414,7 @@ class OrderService {
   Future<void> updateOrderStatus({
     required OrderRecord order,
     required OrderStatus newStatus,
+    bool byCustomer = false,
   }) async {
     if (!isAvailable || order.id.trim().isEmpty) {
       throw const OrderException(
@@ -413,7 +427,14 @@ class OrderService {
       final statusStr = OrderRecord.statusToString(newStatus);
       await _store.updateOrderStatus(order.id, statusStr, _nowTs());
 
-      if (order.customerId.isNotEmpty) {
+      if (byCustomer) {
+        await _notifyVendors(
+          order,
+          title: 'Order ${order.orderNumber} cancelled',
+          describe: (summary) =>
+              '${order.customerName} cancelled $summary.',
+        );
+      } else if (order.customerId.isNotEmpty) {
         final label = OrderRecord(
           id: order.id,
           orderNumber: order.orderNumber,
@@ -453,6 +474,30 @@ class OrderService {
       throw const OrderException(
         'Unable to update order status. Please try again.',
       );
+    }
+  }
+
+  /// Best effort: tells each studio in [order] about its own items.
+  Future<void> _notifyVendors(
+    OrderRecord order, {
+    required String title,
+    required String Function(String summary) describe,
+  }) async {
+    for (final vendorId in order.vendorIds) {
+      if (vendorId.isEmpty || vendorId == 'seed') continue;
+      final lines = order.items.where((i) => i.vendorId == vendorId);
+      final summary = lines.map((i) => '${i.quantity} x ${i.title}').join(', ');
+      try {
+        await _store.createNotification(
+          vendorId,
+          AppNotificationRecord(
+            id: '',
+            title: title,
+            subtitle: describe(summary),
+            type: 'order',
+          ).toCreateMap(useServerTimestamp: _useServerTimestamps),
+        );
+      } catch (_) {}
     }
   }
 

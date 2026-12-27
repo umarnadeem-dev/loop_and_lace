@@ -304,6 +304,19 @@ class OrderRecord {
 
   String get primaryVendorId => vendorIds.isNotEmpty ? vendorIds.first : '';
 
+  /// Price of the items [vendorId] sells in this order, without delivery.
+  /// Demo orders carry the vendor id 'seed'; those count as a whole.
+  int totalForVendor(String vendorId, String studioName) {
+    final studio = studioName.trim().toLowerCase();
+    final own = items.where(
+      (i) =>
+          i.vendorId == vendorId ||
+          (studio.isNotEmpty && i.maker.trim().toLowerCase() == studio),
+    );
+    if (own.isEmpty) return subtotal;
+    return own.fold(0, (total, i) => total + i.lineTotal);
+  }
+
   int get totalItemCount => items.fold(0, (total, i) => total + i.quantity);
 
   String get dateText {
@@ -688,5 +701,44 @@ class AppNotificationRecord {
       'isRead': isRead,
       'createdAt': ts,
     };
+  }
+}
+
+/// Customer message stored at `support_tickets/{ticketId}`.
+class SupportTicket {
+  final String id;
+  final String uid;
+  final String email;
+  final String message;
+  final String status; // 'open' or 'resolved'
+  final String adminReply;
+  final DateTime? createdAt;
+
+  const SupportTicket({
+    required this.id,
+    required this.uid,
+    required this.email,
+    required this.message,
+    this.status = 'open',
+    this.adminReply = '',
+    this.createdAt,
+  });
+
+  bool get isOpen => status != 'resolved';
+  String get timeAgo => formatRelativeTime(createdAt);
+
+  factory SupportTicket.fromMap(
+    Map<String, dynamic> map, {
+    required String id,
+  }) {
+    return SupportTicket(
+      id: id,
+      uid: (map['uid'] as String?)?.trim() ?? '',
+      email: (map['email'] as String?)?.trim() ?? '',
+      message: (map['message'] as String?)?.trim() ?? '',
+      status: (map['status'] as String?)?.trim() ?? 'open',
+      adminReply: (map['adminReply'] as String?)?.trim() ?? '',
+      createdAt: parseMarketplaceTimestamp(map['createdAt']),
+    );
   }
 }

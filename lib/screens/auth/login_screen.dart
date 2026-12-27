@@ -4,6 +4,7 @@ import '../../services/auth_service.dart';
 import '../../services/user_profile_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/auth_validators.dart';
+import '../../viewmodels/auth_viewmodel.dart';
 import '../../widgets/auth_message_banner.dart';
 import '../../widgets/google_sign_in_button.dart';
 import 'forgot_password_screen.dart';
@@ -14,6 +15,7 @@ class LoginScreen extends StatefulWidget {
   final VoidCallback? onBack;
   final AuthService? authService;
   final UserProfileService? userProfileService;
+  final AuthViewModel? viewModel;
 
   const LoginScreen({
     super.key,
@@ -22,6 +24,7 @@ class LoginScreen extends StatefulWidget {
     this.onBack,
     this.authService,
     this.userProfileService,
+    this.viewModel,
   });
 
   @override
@@ -33,78 +36,52 @@ class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   bool _obscurePassword = true;
-  bool _isEmailLoading = false;
-  bool _isGoogleLoading = false;
-  String? _errorMessage;
+  late final AuthViewModel _viewModel;
+  late final bool _ownsViewModel;
 
-  bool get _isBusy => _isEmailLoading || _isGoogleLoading;
-  AuthService get _authService => widget.authService ?? AuthService.instance;
-  UserProfileService get _userProfileService =>
-      widget.userProfileService ?? UserProfileService.instance;
+  @override
+  void initState() {
+    super.initState();
+    _ownsViewModel = widget.viewModel == null;
+    _viewModel = widget.viewModel ??
+        AuthViewModel(
+          authService: widget.authService,
+          userProfileService: widget.userProfileService,
+        );
+  }
 
   @override
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
+    if (_ownsViewModel) {
+      _viewModel.dispose();
+    }
     super.dispose();
   }
 
   Future<void> _submitLogin() async {
     FocusScope.of(context).unfocus();
-    setState(() => _errorMessage = null);
+    _viewModel.clearMessages();
 
     if (!(_formKey.currentState?.validate() ?? false)) {
       return;
     }
 
-    setState(() => _isEmailLoading = true);
-    try {
-      final credential = await _authService.signIn(
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-      );
-      if (credential.user != null) {
-        await _userProfileService.ensureUserDocument(credential.user!);
-      }
-      if (!mounted) return;
+    final success = await _viewModel.login(
+      email: _emailController.text,
+      password: _passwordController.text,
+    );
+    if (success && mounted) {
       widget.onLoginSuccess();
-    } on AuthException catch (e) {
-      if (!mounted) return;
-      setState(() => _errorMessage = e.message);
-    } on UserProfileException catch (e) {
-      if (!mounted) return;
-      setState(() => _errorMessage = e.message);
-    } finally {
-      if (mounted) {
-        setState(() => _isEmailLoading = false);
-      }
     }
   }
 
   Future<void> _submitGoogleSignIn() async {
     FocusScope.of(context).unfocus();
-    setState(() {
-      _errorMessage = null;
-      _isGoogleLoading = true;
-    });
-    try {
-      final credential = await _authService.signInWithGoogle();
-      if (credential == null) return;
-      if (credential.user != null) {
-        await _userProfileService.ensureUserDocument(credential.user!);
-      }
-      if (!mounted) return;
+    final success = await _viewModel.signInWithGoogle();
+    if (success && mounted) {
       widget.onLoginSuccess();
-    } on AuthException catch (e) {
-      if (!mounted) return;
-      setState(() => _errorMessage = e.message);
-    } on UserProfileException catch (e) {
-      if (!mounted) return;
-      setState(() => _errorMessage = e.message);
-    } finally {
-      if (mounted) {
-        setState(() => _isGoogleLoading = false);
-      }
     }
   }
 
@@ -114,7 +91,7 @@ class _LoginScreenState extends State<LoginScreen> {
       MaterialPageRoute(
         builder: (context) => ForgotPasswordScreen(
           initialEmail: _emailController.text.trim(),
-          authService: _authService,
+          authService: _viewModel.authService,
         ),
       ),
     );
@@ -125,23 +102,29 @@ class _LoginScreenState extends State<LoginScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (widget.onBack != null) ...[
-                  IconButton(
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    icon: const Icon(Icons.arrow_back_ios_new, size: 20),
-                    onPressed: _isBusy ? null : widget.onBack,
-                  ),
-                  const SizedBox(height: 20),
-                ] else
-                  const SizedBox(height: 12),
+        child: ListenableBuilder(
+          listenable: _viewModel,
+          builder: (context, _) {
+            final isBusy = _viewModel.isBusy;
+            final errorMessage = _viewModel.errorMessage;
+            return SingleChildScrollView(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (widget.onBack != null) ...[
+                      IconButton(
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        icon: const Icon(Icons.arrow_back_ios_new, size: 20),
+                        onPressed: isBusy ? null : widget.onBack,
+                      ),
+                      const SizedBox(height: 20),
+                    ] else
+                      const SizedBox(height: 12),
 
                 // Title and Subtitle
                 Text(
@@ -199,7 +182,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       Expanded(
                         child: InkWell(
-                          onTap: _isBusy ? null : widget.onSwitchToSignUp,
+                          onTap: isBusy ? null : widget.onSwitchToSignUp,
                           borderRadius: BorderRadius.circular(20),
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 10),
@@ -232,15 +215,11 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _emailController,
-                  enabled: !_isBusy,
+                  enabled: !isBusy,
                   keyboardType: TextInputType.emailAddress,
                   textInputAction: TextInputAction.next,
                   validator: AuthValidators.validateEmail,
-                  onChanged: (_) {
-                    if (_errorMessage != null) {
-                      setState(() => _errorMessage = null);
-                    }
-                  },
+                  onChanged: (_) => _viewModel.clearMessages(),
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.mail_outline, size: 20, color: AppColors.textMuted),
                     hintText: 'Enter your email',
@@ -260,15 +239,11 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _passwordController,
-                  enabled: !_isBusy,
+                  enabled: !isBusy,
                   obscureText: _obscurePassword,
                   textInputAction: TextInputAction.done,
                   validator: (val) => AuthValidators.validatePassword(val),
-                  onChanged: (_) {
-                    if (_errorMessage != null) {
-                      setState(() => _errorMessage = null);
-                    }
-                  },
+                  onChanged: (_) => _viewModel.clearMessages(),
                   onFieldSubmitted: (_) => _submitLogin(),
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.lock_outline, size: 20, color: AppColors.textMuted),
@@ -293,7 +268,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
-                    onPressed: _isBusy ? null : _openForgotPassword,
+                    onPressed: isBusy ? null : _openForgotPassword,
                     style: TextButton.styleFrom(
                       padding: EdgeInsets.zero,
                       minimumSize: Size.zero,
@@ -311,8 +286,8 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 18),
 
-                if (_errorMessage != null) ...[
-                  AuthMessageBanner(message: _errorMessage!),
+                if (errorMessage != null) ...[
+                  AuthMessageBanner(message: errorMessage),
                   const SizedBox(height: 16),
                 ],
 
@@ -321,8 +296,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   width: double.infinity,
                   height: 52,
                   child: ElevatedButton(
-                    onPressed: _isBusy ? null : _submitLogin,
-                    child: _isEmailLoading
+                    onPressed: isBusy ? null : _submitLogin,
+                    child: _viewModel.isEmailLoading
                         ? const SizedBox(
                             width: 22,
                             height: 22,
@@ -338,15 +313,15 @@ class _LoginScreenState extends State<LoginScreen> {
 
                 // Google Sign-In Button
                 GoogleSignInButton(
-                  onPressed: _isBusy ? null : _submitGoogleSignIn,
-                  isLoading: _isGoogleLoading,
+                  onPressed: isBusy ? null : _submitGoogleSignIn,
+                  isLoading: _viewModel.isGoogleLoading,
                 ),
                 const SizedBox(height: 28),
 
                 // New to Loop & Lace? Sign up
                 Center(
                   child: GestureDetector(
-                    onTap: _isBusy ? null : widget.onSwitchToSignUp,
+                    onTap: isBusy ? null : widget.onSwitchToSignUp,
                     child: RichText(
                       text: TextSpan(
                         text: 'New to Loop & Lace? ',
@@ -371,6 +346,8 @@ class _LoginScreenState extends State<LoginScreen> {
               ],
             ),
           ),
+        );
+          },
         ),
       ),
     );

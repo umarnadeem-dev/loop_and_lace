@@ -150,6 +150,19 @@ class InMemoryUserProfileStore implements UserProfileStore {
     _vendorChanges.add(uid);
   }
 
+  final List<(String, String)> renamedMakers = [];
+
+  @override
+  Future<void> updateVendorDoc(String uid, Map<String, dynamic> data) async {
+    vendors[uid]!.addAll(data);
+    _vendorChanges.add(uid);
+  }
+
+  @override
+  Future<void> renameMaker(String vendorId, String makerName) async {
+    renamedMakers.add((vendorId, makerName));
+  }
+
   /// Simulates an Admin approving a pending vendor in Firestore.
   void adminApproveVendor(String uid) {
     if (vendors[uid] != null) {

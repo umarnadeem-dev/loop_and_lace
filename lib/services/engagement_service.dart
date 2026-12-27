@@ -33,6 +33,9 @@ abstract class EngagementStore {
 
   // Reviews
   Stream<List<EngagementRecord>> watchReviews();
+
+  /// Saves a review and, when it names a product, refreshes the product's
+  /// average rating and review count.
   Future<String> createReview(Map<String, dynamic> data);
 
   // Notifications
@@ -43,6 +46,7 @@ abstract class EngagementStore {
 
   // Support tickets
   Future<void> createSupportTicket(Map<String, dynamic> data);
+  Stream<List<EngagementRecord>> watchSupportTickets(String uid);
 
   // Vendors lookup
   Future<Map<String, dynamic>?> getVendorById(String vendorId);
@@ -125,8 +129,51 @@ class FirestoreEngagementStore implements EngagementStore {
 
   @override
   Future<String> createReview(Map<String, dynamic> data) async {
+    final productId = data['productId'] as String? ?? '';
+    final customerId = data['customerId'] as String? ?? '';
+    if (productId.isNotEmpty && customerId.isNotEmpty) {
+      try {
+        final id = await _createCountedReview(productId, customerId, data);
+        if (id != null) return id;
+      } on FirebaseException catch (e) {
+        // Older security rules reject the rating update; keep the review.
+        if (e.code != 'permission-denied') rethrow;
+      }
+    }
     final doc = await _reviewsRef.add(data);
     return doc.id;
+  }
+
+  /// One review per customer and product, so a second one replaces the first
+  /// instead of counting twice. Null when the product no longer exists.
+  Future<String?> _createCountedReview(
+    String productId,
+    String customerId,
+    Map<String, dynamic> data,
+  ) async {
+    final productRef = _db.collection('products').doc(productId);
+    final reviewRef = _reviewsRef.doc('${customerId}_$productId');
+    final product = (await productRef.get()).data();
+    if (product == null) return null;
+    final previous = (await reviewRef.get()).data();
+
+    final count = (product['reviewsCount'] as num?)?.toInt() ?? 0;
+    final rating = (product['rating'] as num?)?.toDouble() ?? 5.0;
+    final added = (data['rating'] as num).toDouble();
+    final removed = (previous?['rating'] as num?)?.toDouble() ?? 0;
+    final newCount = previous == null ? count + 1 : (count < 1 ? 1 : count);
+    final newRating = count < 1
+        ? added
+        : (rating * count - removed + added) / newCount;
+
+    final batch = _db.batch()
+      ..set(reviewRef, {...data, 'counted': true})
+      ..update(productRef, {
+        'rating': newRating.clamp(1.0, 5.0),
+        'reviewsCount': newCount,
+      });
+    await batch.commit();
+    return reviewRef.id;
   }
 
   @override
@@ -163,6 +210,15 @@ class FirestoreEngagementStore implements EngagementStore {
   @override
   Future<void> createSupportTicket(Map<String, dynamic> data) {
     return _supportRef.add(data);
+  }
+
+  @override
+  Stream<List<EngagementRecord>> watchSupportTickets(String uid) {
+    return _supportRef.where('uid', isEqualTo: uid).snapshots().map(
+          (snap) => snap.docs
+              .map((d) => EngagementRecord(id: d.id, data: d.data()))
+              .toList(),
+        );
   }
 
   @override
@@ -336,6 +392,14 @@ class EngagementService {
         );
       } catch (_) {}
 
+      if (record.vendorId.isNotEmpty) {
+        await _notify(
+          record.vendorId,
+          'New custom request',
+          '${record.customerName} asked for "$resolvedTitle".',
+        );
+      }
+
       return id;
     } on FirebaseException catch (e) {
       throw EngagementException(
@@ -425,6 +489,8 @@ class EngagementService {
   Future<void> updateCustomRequestStatus({
     required String requestId,
     required CustomRequestStatus status,
+    CustomOrderRecord? request,
+    bool byCustomer = false,
   }) async {
     if (!isAvailable || requestId.trim().isEmpty) {
       throw const EngagementException('Invalid custom request.');
@@ -435,12 +501,47 @@ class EngagementService {
         'status': CustomOrderRecord.statusToString(status),
         'updatedAt': _nowTs(),
       });
+      if (request == null) return;
+      final verb = switch (status) {
+        CustomRequestStatus.declined => 'declined',
+        CustomRequestStatus.completed => 'completed',
+        _ => 'updated',
+      };
+      if (byCustomer) {
+        await _notify(
+          request.vendorId,
+          'Custom request $verb',
+          '${request.customerName} $verb "${request.title}".',
+        );
+      } else {
+        await _notify(
+          request.customerId,
+          'Custom request $verb',
+          '"${request.title}" was $verb by ${request.makerName}.',
+        );
+      }
     } on FirebaseException catch (e) {
       throw EngagementException(
         e.message ?? 'Unable to update custom request status.',
         code: e.code,
       );
     }
+  }
+
+  /// Best effort: the main action already succeeded when this runs.
+  Future<void> _notify(String uid, String title, String subtitle) async {
+    if (uid.trim().isEmpty) return;
+    try {
+      await _store.createNotification(
+        uid,
+        AppNotificationRecord(
+          id: '',
+          title: title,
+          subtitle: subtitle,
+          type: 'custom',
+        ).toCreateMap(useServerTimestamp: _useServerTimestamps),
+      );
+    } catch (_) {}
   }
 
   // ---------------- Reviews & Ratings ----------------
@@ -579,6 +680,19 @@ class EngagementService {
   }
 
   // ---------------- Support Tickets ----------------
+
+  Stream<List<SupportTicket>> watchSupportTickets(String uid) {
+    if (!isAvailable || uid.trim().isEmpty) return Stream.value(const []);
+    return _store.watchSupportTickets(uid).map((records) {
+      return records
+          .map((r) => SupportTicket.fromMap(r.data, id: r.id))
+          .toList()
+        ..sort((a, b) {
+          final now = DateTime.now();
+          return (b.createdAt ?? now).compareTo(a.createdAt ?? now);
+        });
+    });
+  }
 
   Future<void> submitSupportTicket({
     required String uid,

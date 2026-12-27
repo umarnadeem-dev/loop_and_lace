@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../models/app_models.dart';
-import '../../models/catalog_models.dart';
 import '../../services/catalog_service.dart';
 import '../../theme/app_theme.dart';
+import '../../viewmodels/customer_catalog_viewmodels.dart';
 import '../../widgets/crochet_image.dart';
 
 class PatternLibraryScreen extends StatefulWidget {
@@ -23,38 +23,34 @@ class PatternLibraryScreen extends StatefulWidget {
 }
 
 class _PatternLibraryScreenState extends State<PatternLibraryScreen> {
-  String _selectedDifficulty = 'All';
-  final List<String> _difficulties = ['All', 'Beginner', 'Intermediate', 'Advanced'];
-  late Stream<List<CatalogListing>> _patternsStream;
-
-  CatalogService get _catalogService =>
-      widget.catalogService ?? CatalogService.instance;
+  late final PatternLibraryViewModel _viewModel;
 
   @override
   void initState() {
     super.initState();
-    _patternsStream = _catalogService.watchListings(isPattern: true);
+    _viewModel = PatternLibraryViewModel(catalogService: widget.catalogService);
   }
 
   @override
-  void didUpdateWidget(covariant PatternLibraryScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.catalogService != widget.catalogService) {
-      _patternsStream = _catalogService.watchListings(isPattern: true);
-    }
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+          child: ListenableBuilder(
+            listenable: _viewModel,
+            builder: (context, _) {
+              final filtered = _viewModel.filteredPatterns;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
               // Header
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -74,7 +70,7 @@ class _PatternLibraryScreenState extends State<PatternLibraryScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '120+ step-by-step guides',
+                            'Step-by-step guides',
                             style: AppTypography.sans(
                               fontSize: 12,
                               color: AppColors.textSecondary,
@@ -114,26 +110,41 @@ class _PatternLibraryScreenState extends State<PatternLibraryScreen> {
               ),
               const SizedBox(height: 16),
 
+              TextField(
+                onChanged: _viewModel.setSearchQuery,
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: 'Search patterns or makers...',
+                  prefixIcon: const Icon(Icons.search, size: 18),
+                  filled: true,
+                  fillColor: AppColors.surface,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: AppColors.borderLight),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+
               // Filter Chips
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
-                  children: _difficulties.map((diff) {
-                    final isSelected = _selectedDifficulty == diff;
+                  children: PatternLibraryViewModel.difficulties.map((diff) {
+                    final isSelected = _viewModel.selectedDifficulty == diff;
                     return Padding(
                       padding: const EdgeInsets.only(right: 8.0),
                       child: FilterChip(
                         label: Text(diff),
                         selected: isSelected,
-                        onSelected: (selected) {
-                          setState(() {
-                            _selectedDifficulty = diff;
-                          });
-                        },
+                        onSelected: (_) => _viewModel.selectDifficulty(diff),
                         labelStyle: AppTypography.sans(
                           fontSize: 12,
-                          fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                          color: isSelected ? AppColors.primary : AppColors.textSecondary,
+                          fontWeight:
+                              isSelected ? FontWeight.w600 : FontWeight.w500,
+                          color: isSelected
+                              ? AppColors.primary
+                              : AppColors.textSecondary,
                         ),
                         backgroundColor: AppColors.surface,
                         selectedColor: AppColors.blush.withValues(alpha: 0.6),
@@ -141,10 +152,13 @@ class _PatternLibraryScreenState extends State<PatternLibraryScreen> {
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(20),
                           side: BorderSide(
-                            color: isSelected ? AppColors.primary : AppColors.border,
+                            color: isSelected
+                                ? AppColors.primary
+                                : AppColors.border,
                           ),
                         ),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
                       ),
                     );
                   }).toList(),
@@ -154,71 +168,45 @@ class _PatternLibraryScreenState extends State<PatternLibraryScreen> {
 
               // Patterns List
               Expanded(
-                child: StreamBuilder<List<CatalogListing>>(
-                  stream: _patternsStream,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting &&
-                        !snapshot.hasData) {
-                      return const Center(
+                child: _viewModel.isLoading
+                    ? const Center(
                         child: CircularProgressIndicator(
                           color: AppColors.primary,
                         ),
-                      );
-                    }
-
-                    if (snapshot.hasError) {
-                      return Center(
-                        child: Text(
-                          'Unable to load patterns right now. Please try again.',
-                          textAlign: TextAlign.center,
-                          style: AppTypography.sans(
-                            fontSize: 13,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      );
-                    }
-
-                    final allPatterns = snapshot.data ?? const [];
-                    final filtered = _selectedDifficulty == 'All'
-                        ? allPatterns
-                        : allPatterns
-                            .where(
-                              (p) =>
-                                  p.difficulty.toLowerCase() ==
-                                  _selectedDifficulty.toLowerCase(),
-                            )
-                            .toList();
-
-                    if (filtered.isEmpty) {
-                      return Center(
-                        child: Text(
-                          allPatterns.isEmpty
-                              ? 'No crochet patterns available yet.'
-                              : 'No patterns match "$_selectedDifficulty".',
-                          textAlign: TextAlign.center,
-                          style: AppTypography.sans(
-                            fontSize: 13,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      );
-                    }
-
-                    return ListView.separated(
-                      itemCount: filtered.length,
-                      separatorBuilder: (context, index) =>
-                          const SizedBox(height: 14),
-                      itemBuilder: (context, index) {
-                        return _buildPatternCard(
-                          filtered[index].toProductItem(),
-                        );
-                      },
-                    );
-                  },
-                ),
+                      )
+                    : _viewModel.hasError
+                        ? Center(
+                            child: Text(
+                              'Unable to load patterns right now. Please try again.',
+                              textAlign: TextAlign.center,
+                              style: AppTypography.sans(
+                                fontSize: 13,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          )
+                        : filtered.isEmpty
+                            ? Center(
+                                child: Text(
+                                  'No patterns match "${_viewModel.selectedDifficulty}".',
+                                  textAlign: TextAlign.center,
+                                  style: AppTypography.sans(
+                                    fontSize: 13,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              )
+                            : ListView.separated(
+                                itemCount: filtered.length,
+                                separatorBuilder: (context, index) =>
+                                    const SizedBox(height: 14),
+                                itemBuilder: (context, index) =>
+                                    _buildPatternCard(filtered[index]),
+                              ),
               ),
             ],
+          );
+            },
           ),
         ),
       ),

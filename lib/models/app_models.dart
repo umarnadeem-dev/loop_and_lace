@@ -6,6 +6,10 @@ class ProductItem {
   final int price;
   final double rating;
   final int reviewsCount;
+
+  /// Average score, or 'New' while nobody has reviewed the product.
+  String get ratingText => reviewsCount > 0 ? '$rating' : 'New';
+
   final String imagePath;
   final String category;
   final String hookSize;
